@@ -86,6 +86,69 @@ describe('Vite dynamic proxy integration', () => {
 
       expect(response.statusCode).toBe(403)
       expect(response.body).toContain('Forbidden private address')
+
+      const mappedResponse = createResponse()
+      middleware?.(
+        {
+          url: `/api-proxy/${encodeURIComponent('http://[::ffff:127.0.0.1]')}/latest/meta-data`,
+          method: 'GET',
+          headers: { origin: 'http://127.0.0.1:5173' },
+          socket: { remoteAddress: '127.0.0.1' },
+        },
+        mappedResponse,
+        () => undefined,
+      )
+
+      expect(mappedResponse.statusCode).toBe(403)
+      expect(mappedResponse.body).toContain('Forbidden private address')
     },
   )
+
+  it('rejects hostnames that resolve to private IP addresses before forwarding', async () => {
+    const config: DevProxyConfig = {
+      enabled: true,
+      prefix: '/api-proxy',
+      target: LOCAL_DYNAMIC_PROXY_TARGET,
+      changeOrigin: true,
+      secure: true,
+    }
+    let middleware: ((request: unknown, response: unknown, next: () => void) => void) | undefined
+    const configureServer = dynamicApiProxyPlugin(config, {
+      lookupHost: async () => [{ address: '127.0.0.1', family: 4 }],
+    }).configureServer as (server: unknown) => void
+    configureServer({
+      middlewares: {
+        use(handler: typeof middleware) {
+          middleware = handler
+        },
+      },
+    } as never)
+
+    const response = createResponse()
+    let settled!: () => void
+    const done = new Promise<void>((resolve) => {
+      settled = resolve
+    })
+    response.end = (body) => {
+      response.body = body
+      settled()
+    }
+    middleware?.(
+      {
+        url: `/api-proxy/${encodeURIComponent('https://api.openai.com/v1')}/models`,
+        method: 'GET',
+        headers: { origin: 'http://127.0.0.1:5173' },
+        socket: { remoteAddress: '127.0.0.1' },
+        pause() {},
+        resume() {},
+        pipe() {},
+        on() {},
+      },
+      response,
+      () => undefined,
+    )
+    await done
+    expect(response.statusCode).toBe(403)
+    expect(response.body).toContain('Forbidden private address')
+  })
 })

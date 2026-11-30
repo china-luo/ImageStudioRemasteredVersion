@@ -98,7 +98,7 @@ async function stage(page: Page, name: string) {
     .click()
 }
 
-test('database v6 preserves v4 planning history and images', async ({ page }) => {
+test('database v7 preserves v4 planning history and images', async ({ page }) => {
   await page.goto('/manifest.webmanifest')
   await page.evaluate(async (png) => {
     await new Promise<void>((resolve, reject) => {
@@ -147,7 +147,7 @@ test('database v6 preserves v4 planning history and images', async ({ page }) =>
         }
       }),
   )
-  expect(state).toEqual({ version: 6, ids: ['v4-session'], image: true })
+  expect(state).toEqual({ version: 7, ids: ['v4-session'], image: true })
 })
 
 test('projects preserve independent drafts and references across switching, reload and a new tab', async ({

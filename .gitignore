@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 dist-pages/
+output/
 release/
 
 # Local environment and secrets

@@ -1,4 +1,10 @@
-import { CURRENT_THUMBNAIL_VERSION, getImage, getImageThumbnail, getStoredFreshImageThumbnail } from './db'
+import {
+  CURRENT_THUMBNAIL_VERSION,
+  getImage,
+  getImageThumbnail,
+  getStoredFreshImageThumbnail,
+  getStoredImageThumbnail,
+} from './db'
 
 const imageCache = new Map<string, string>()
 const thumbnailCache = new Map<
@@ -12,6 +18,7 @@ const thumbnailSubscribers = new Map<
   Set<(thumbnail: { dataUrl: string; width?: number; height?: number }) => void>
 >()
 let thumbnailBackfillScheduled = false
+let thumbnailBackfillBatchInFlight = false
 let cacheGeneration = 0
 const MAX_IMAGE_CACHE_ENTRIES = 8
 const MAX_THUMBNAIL_CACHE_ENTRIES = 80
@@ -71,6 +78,8 @@ export function forgetCachedImage(id: string) {
 
 export function clearImageCaches() {
   ++cacheGeneration
+  thumbnailBackfillScheduled = false
+  thumbnailBackfillBatchInFlight = false
   imageCache.clear()
   thumbnailCache.clear()
   thumbnailBackfillIds.clear()
@@ -161,10 +170,15 @@ function scheduleThumbnailBackfillTick() {
 }
 
 async function processNextThumbnailBackfill() {
-  if (thumbnailBackfillRunningIds.size > 0) return
+  if (thumbnailBackfillBatchInFlight || thumbnailBackfillRunningIds.size > 0) return
 
-  const ids = await getNextThumbnailBackfillBatch()
-  for (const id of ids) startThumbnailBackfill(id)
+  thumbnailBackfillBatchInFlight = true
+  try {
+    const ids = await getNextThumbnailBackfillBatch()
+    for (const id of ids) startThumbnailBackfill(id)
+  } finally {
+    thumbnailBackfillBatchInFlight = false
+  }
 
   if (thumbnailBackfillIds.size > 0) scheduleThumbnailBackfillTick()
 }
@@ -176,8 +190,8 @@ async function getNextThumbnailBackfillBatch() {
   const generation = cacheGeneration
   const sizes = await Promise.all(
     candidates.map(async (id) => {
-      const image = await getImage(id)
-      return { width: image?.width, height: image?.height }
+      const thumbnail = await getStoredImageThumbnail(id)
+      return { width: thumbnail?.width, height: thumbnail?.height }
     }),
   )
   if (generation !== cacheGeneration) return []

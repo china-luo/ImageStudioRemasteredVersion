@@ -15,6 +15,7 @@ import ViewportTooltip from './ViewportTooltip'
 import HelpModal from './HelpModal'
 import {
   ChartBarIcon,
+  ChevronRightIcon,
   CloseIcon,
   FavoriteIcon,
   GithubIcon,
@@ -221,6 +222,7 @@ export default function Header({
 
   const navItems: ReadonlyArray<{
     destination: 'gallery' | 'editor' | 'sop' | 'voc' | 'tagger'
+    group: 'core' | 'tools'
     label: string
     description: string
     icon: ReactNode
@@ -228,6 +230,7 @@ export default function Header({
   }> = [
     {
       destination: 'gallery',
+      group: 'core',
       label: '图片生成',
       description: '策划与制作',
       icon: <SparklesIcon className="h-[17px] w-[17px]" />,
@@ -235,24 +238,28 @@ export default function Header({
     },
     {
       destination: 'editor',
+      group: 'core',
       label: '图片编辑',
       description: '局部调整与重绘',
       icon: <WandIcon className="h-[17px] w-[17px]" />,
     },
     {
       destination: 'sop',
+      group: 'tools',
       label: '拆图反推',
       description: '分析参考图',
       icon: <ScanIcon className="h-[17px] w-[17px]" />,
     },
     {
       destination: 'voc',
+      group: 'tools',
       label: 'VOC评论',
       description: '本地评论分析',
       icon: <ChartBarIcon className="h-[17px] w-[17px]" />,
     },
     {
       destination: 'tagger',
+      group: 'tools',
       label: 'AI 人物打标',
       description: '写入披露标记',
       icon: <TagIcon className="h-[17px] w-[17px]" />,
@@ -420,42 +427,73 @@ export default function Header({
               {navCollapsed ? <PanelLeftOpenIcon className="h-4 w-4" /> : <PanelLeftCloseIcon className="h-4 w-4" />}
             </button>
           </div>
-          {navItems.map(({ destination, label, description, icon, badge }) => {
-            const selected =
-              destination === 'editor' || destination === 'tagger'
-                ? activeView === destination
-                : activeView === 'home' && appMode === destination
-            return (
-              <button
-                key={destination}
-                type="button"
-                aria-current={selected ? 'page' : undefined}
-                title={navCollapsed ? `${label} · ${description}` : undefined}
-                onClick={() => {
-                  if (destination === 'editor' || destination === 'tagger') onNavigate(destination)
-                  else {
-                    setAppMode(destination)
-                    onNavigate('home')
-                  }
-                }}
-                className="studio-navigation-item"
-              >
-                <span className="studio-navigation-icon" aria-hidden="true">
-                  {icon}
-                </span>
-                <span className="studio-navigation-text">
-                  <span className="studio-navigation-label">
-                    <span className="truncate">{label}</span>
-                    {badge !== undefined && <span className="studio-navigation-badge">{badge}</span>}
-                  </span>
-                  <small>{description}</small>
-                </span>
-              </button>
-            )
-          })}
+
+          {(
+            [
+              ['core', '核心创作'],
+              ['tools', '洞察与工具'],
+            ] as const
+          ).map(([groupKey, groupTitle], groupIndex) => (
+            <div key={groupKey} className="studio-navigation-group">
+              {groupIndex > 0 && <div className="studio-navigation-divider" aria-hidden="true" />}
+              <div className="studio-navigation-group-title">{groupTitle}</div>
+              {navItems
+                .filter((item) => item.group === groupKey)
+                .map(({ destination, label, description, icon, badge }) => {
+                  const selected =
+                    destination === 'editor' || destination === 'tagger'
+                      ? activeView === destination
+                      : activeView === 'home' && appMode === destination
+                  return (
+                    <button
+                      key={destination}
+                      type="button"
+                      aria-current={selected ? 'page' : undefined}
+                      title={navCollapsed ? `${label} · ${description}` : undefined}
+                      onClick={() => {
+                        if (destination === 'editor' || destination === 'tagger') onNavigate(destination)
+                        else {
+                          setAppMode(destination)
+                          onNavigate('home')
+                        }
+                      }}
+                      className="studio-navigation-item"
+                    >
+                      <span className="studio-navigation-icon" aria-hidden="true">
+                        {icon}
+                      </span>
+                      <span className="studio-navigation-text">
+                        <span className="studio-navigation-label">
+                          <span className="truncate">{label}</span>
+                          {badge !== undefined && <span className="studio-navigation-badge">{badge}</span>}
+                        </span>
+                        <small>{description}</small>
+                      </span>
+                      <span className="studio-navigation-arrow" aria-hidden="true">
+                        <ChevronRightIcon className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  )
+                })}
+            </div>
+          ))}
 
           <div className="studio-navigation-footer">
-            <div className="ui-segmented grid w-full grid-cols-3">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title="打开快捷命令面板 (Ctrl+K)"
+                className="flex w-full items-center justify-between gap-2 rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-2)] shadow-[inset_0_0_0_1px_var(--line)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-1)]"
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[var(--text-3)]" />
+                  <span className="truncate">快捷指令跳转</span>
+                </span>
+                <kbd className="ui-kbd shrink-0">Ctrl K</kbd>
+              </button>
+            )}
+            <div className="ui-segmented grid w-full grid-cols-3 bg-[var(--surface-solid)]/60">
               {(
                 [
                   ['light', '浅色', <SunIcon key="l" className="h-3.5 w-3.5" />],
@@ -475,10 +513,28 @@ export default function Header({
                 </button>
               ))}
             </div>
-            <div className="flex items-center justify-between px-1 text-[10.5px] text-[var(--text-3)]">
-              <span>快捷键 Alt+1~4</span>
+            <div className="flex items-center justify-between px-0.5 text-[10.5px] text-[var(--text-3)]">
+              <span>阶段切换 Alt+1~4</span>
               <span className="font-mono">JackLuo</span>
             </div>
+          </div>
+
+          <div className="studio-navigation-collapsed-footer">
+            <button
+              type="button"
+              onClick={() => applyTheme(cycleThemePreference(theme))}
+              title={THEME_LABELS[theme]}
+              aria-label={`切换主题（${THEME_LABELS[theme]}）`}
+              className="ui-icon-btn h-9 w-9 rounded-xl bg-[var(--surface-inset)]"
+            >
+              {theme === 'light' ? (
+                <SunIcon className="h-4 w-4" />
+              ) : theme === 'dark' ? (
+                <MoonIcon className="h-4 w-4" />
+              ) : (
+                <MonitorIcon className="h-4 w-4" />
+              )}
+            </button>
           </div>
         </nav>
       )}

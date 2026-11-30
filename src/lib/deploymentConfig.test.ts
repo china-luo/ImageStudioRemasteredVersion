@@ -57,6 +57,11 @@ describe('Docker API proxy configuration', () => {
     }
     expect(nginx).toContain('proxy_ssl_server_name on;')
   })
+
+  it('uses strict-origin-when-cross-origin Referrer-Policy instead of unsafe-url', () => {
+    expect(nginx).not.toContain('unsafe-url')
+    expect(nginx).toContain('add_header Referrer-Policy "strict-origin-when-cross-origin" always;')
+  })
 })
 
 describe('Vercel hook HTTP failures', () => {
@@ -146,4 +151,11 @@ it('publishes the standalone landing page at root and the web workbench under /a
   expect(pagesWorkflow).toContain('path: dist-pages')
   expect(landingHtml).toContain('href="./app/"')
   expect(landingHtml).toContain("window.location.replace('./app/' + search + hash)")
+})
+
+it('versions the service worker cache and guards sw.js / error responses from caching', () => {
+  const sw = read('public/sw.js')
+  expect(sw).not.toContain('amazon-image-studio-v1.1.1')
+  expect(sw).toContain("url.pathname.endsWith('/sw.js')")
+  expect(sw).toContain('if (response.ok)')
 })

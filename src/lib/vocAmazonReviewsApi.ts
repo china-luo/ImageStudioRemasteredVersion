@@ -1,4 +1,6 @@
-import * as XLSX from 'xlsx'
+import { readFirstWorksheetRows } from './xlsxReader'
+
+const MAX_VOC_REVIEWS = 50_000
 
 export interface VocReview {
   rating: number
@@ -189,6 +191,9 @@ function parseReviewRows(inputRows: unknown[][], source: ReviewImportSource, lab
     })
   })
   if (!reviews.length) throw new Error(VOC_NO_VALID_REVIEWS_ERROR)
+  if (reviews.length > MAX_VOC_REVIEWS) {
+    throw new Error(`单次最多导入 ${MAX_VOC_REVIEWS.toLocaleString()} 条评论，请拆分文件后再试。`)
+  }
   return {
     reviews,
     meta: {
@@ -211,15 +216,7 @@ export function parseReviewsCsv(text: string, source: 'csv' | 'paste' = 'csv'): 
 }
 
 export function parseReviewsXlsx(buffer: ArrayBuffer): VocReviewEnvelope {
-  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true })
-  const firstSheetName = workbook.SheetNames[0]
-  if (!firstSheetName) throw new Error('XLSX 文件没有可读取的工作表')
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[firstSheetName], {
-    header: 1,
-    raw: false,
-    defval: '',
-    blankrows: false,
-  })
+  const rows = readFirstWorksheetRows(buffer)
   return parseReviewRows(rows, 'xlsx', 'XLSX')
 }
 

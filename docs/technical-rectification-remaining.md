@@ -76,13 +76,20 @@ Store 只保留状态与 action；数据库和网络逻辑可独立单测。
 
 单个组件职责明确，核心业务逻辑可脱离 DOM 单测。
 
-### 当前体积（字节）
+### 当前体积（约）
 
 | 文件 | 约 |
 |---|---|
-| `src/components/AmazonPlanner.tsx` | 116 KB |
-| `src/components/SettingsModal.tsx` | 66 KB |
-| `src/components/InputBar.tsx` | 71 KB |
+| `src/components/AmazonPlanner.tsx` | 135 KB |
+| `src/components/SettingsModal.tsx` | 74 KB |
+| `src/components/InputBar.tsx` | 70 KB |
+| `src/store.ts` | 108 KB |
+
+已进一步落地修复：
+- 网络守卫支持完整 8 段 IPv6 / IPv4-mapped / NAT64 / 6to4 解析，修复 `fc`/`fd` 域名误杀并收紧动态代理的 DNS 校验与 IP 绑定。
+- 桌面端 IPC 二进制改用 `Uint8Array` 传输；IndexedDB 连接缓存复用；VOC 评论草稿迁至 IndexedDB，并由 `fflate` 轻量化 OOXML 解析器（`src/lib/xlsxReader.ts`）替代 `xlsx`。
+- URL 配置导入改用 `#/?` fragment 并增加安全确认弹窗；Nginx `Referrer-Policy` 收紧为 `strict-origin-when-cross-origin`。
+- Service Worker 缓存随构建哈希自动更新，移除未挂载死代码（`AgentWorkspace.tsx`、`OriginkitVortex.tsx`、`StudioBackgroundVortex.tsx`）及 `three` 依赖，并懒加载重型弹窗以压缩首屏体积。
 
 已抽出：
 

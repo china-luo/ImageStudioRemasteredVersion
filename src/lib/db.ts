@@ -6,9 +6,10 @@ import {
   type TaskDataResetHandler,
 } from './taskDataReset'
 import { createProjectId } from './generationProjects'
+import type { VocWorkspaceDraft } from './workspaceDrafts'
 
 const DB_NAME = 'amazon-image-studio'
-const DB_VERSION = 6
+const DB_VERSION = 7
 const STORE_TASK_DATA_METADATA = 'taskDataMetadata'
 const TASK_DATA_EPOCH_KEY = 'taskDataEpoch'
 const INITIAL_TASK_DATA_EPOCH = 'initial'
@@ -18,6 +19,8 @@ const STORE_TASKS = 'tasks'
 const STORE_IMAGES = 'images'
 const STORE_THUMBNAILS = 'thumbnails'
 const STORE_AMAZON_PLANNER_SESSIONS = 'amazonPlannerSessions'
+const STORE_VOC_DRAFTS = 'vocDrafts'
+const VOC_DRAFT_RECORD_ID = 'current'
 const THUMBNAIL_MAX_SIZE = 720
 const THUMBNAIL_QUALITY = 0.9
 const THUMBNAIL_VERSION = 2
@@ -36,6 +39,7 @@ let clearingTaskData = false
 let acceptedTaskDataEpoch: string | undefined
 let taskDataResetPending = false
 let epochRefresh: Promise<void> | undefined
+let cachedDbPromise: Promise<IDBDatabase> | null = null
 
 function taskDataAbortError() {
   return new DOMException('本地任务数据正在清空或已在其他页面清空，请等待页面重置', 'AbortError')
@@ -72,22 +76,18 @@ export function refreshTaskDataEpoch(): Promise<void> {
   if (epochRefresh) return epochRefresh
   epochRefresh = (async () => {
     const db = await openDB()
-    try {
-      for (;;) {
-        const epoch = await readTaskDataEpoch(db)
-        if (epoch === acceptedTaskDataEpoch && !taskDataResetPending) return
-        invalidateTaskData()
-        const afterAccept = await runTaskDataResetHandlers()
-        if (!afterAccept) throw taskDataAbortError()
-        // Another tab may clear again while the asynchronous reset handler is running.
-        if ((await readTaskDataEpoch(db)) !== epoch) continue
-        acceptedTaskDataEpoch = epoch
-        taskDataResetPending = false
-        for (const callback of afterAccept) callback()
-        return
-      }
-    } finally {
-      db.close()
+    for (;;) {
+      const epoch = await readTaskDataEpoch(db)
+      if (epoch === acceptedTaskDataEpoch && !taskDataResetPending) return
+      invalidateTaskData()
+      const afterAccept = await runTaskDataResetHandlers()
+      if (!afterAccept) throw taskDataAbortError()
+      // Another tab may clear again while the asynchronous reset handler is running.
+      if ((await readTaskDataEpoch(db)) !== epoch) continue
+      acceptedTaskDataEpoch = epoch
+      taskDataResetPending = false
+      for (const callback of afterAccept) callback()
+      return
     }
   })().finally(() => {
     epochRefresh = undefined
@@ -95,7 +95,7 @@ export function refreshTaskDataEpoch(): Promise<void> {
   return epochRefresh
 }
 
-function openDB(): Promise<IDBDatabase> {
+function openDBInternal(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION)
     req.onupgradeneeded = (e) => {
@@ -119,6 +119,9 @@ function openDB(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_AMAZON_PLANNER_SESSIONS)) {
         db.createObjectStore(STORE_AMAZON_PLANNER_SESSIONS, { keyPath: 'id' })
       }
+      if (!db.objectStoreNames.contains(STORE_VOC_DRAFTS)) {
+        db.createObjectStore(STORE_VOC_DRAFTS, { keyPath: 'id' })
+      }
       if (
         oldVersion > 0 &&
         oldVersion < PLANNER_HISTORY_RESET_VERSION &&
@@ -129,7 +132,13 @@ function openDB(): Promise<IDBDatabase> {
     }
     req.onsuccess = () => {
       const db = req.result
-      db.onversionchange = () => db.close()
+      db.onversionchange = () => {
+        cachedDbPromise = null
+        db.close()
+      }
+      db.onclose = () => {
+        cachedDbPromise = null
+      }
       if (acceptedTaskDataEpoch !== undefined) resolve(db)
       else {
         void readTaskDataEpoch(db).then(
@@ -139,15 +148,61 @@ function openDB(): Promise<IDBDatabase> {
             resolve(db)
           },
           (error) => {
+            cachedDbPromise = null
             db.close()
             reject(error)
           },
         )
       }
     }
-    req.onerror = () => reject(req.error)
-    req.onblocked = () => reject(new Error('本地数据库升级正在等待其他页面关闭，请关闭旧页面后重新加载。'))
+    req.onerror = () => {
+      cachedDbPromise = null
+      reject(req.error)
+    }
+    req.onblocked = () => {
+      cachedDbPromise = null
+      reject(new Error('本地数据库升级正在等待其他页面关闭，请关闭旧页面后重新加载。'))
+    }
   })
+}
+
+function openDB(): Promise<IDBDatabase> {
+  if (!cachedDbPromise) {
+    cachedDbPromise = openDBInternal().catch((error) => {
+      cachedDbPromise = null
+      throw error
+    })
+  }
+  return cachedDbPromise
+}
+
+export async function closeDB(): Promise<void> {
+  const pending = cachedDbPromise
+  cachedDbPromise = null
+  if (!pending) return
+  try {
+    const db = await pending
+    db.close()
+  } catch {
+    // Ignore errors from a failed open attempt.
+  }
+}
+
+async function startTransactionWithReconnect(
+  stores: string[],
+  mode: IDBTransactionMode,
+): Promise<{ db: IDBDatabase; tx: IDBTransaction }> {
+  let db = await openDB()
+  try {
+    return { db, tx: db.transaction(stores, mode) }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'InvalidStateError') {
+      cachedDbPromise = null
+      db = await openDB()
+      return { db, tx: db.transaction(stores, mode) }
+    }
+    throw error
+  }
 }
 
 /** Metadata participates in every transaction: delayed cross-tab messages can never allow stale writes. */
@@ -158,38 +213,33 @@ async function taskDataTransaction<T>(
 ): Promise<T> {
   const generation = taskDataGeneration
   assertCurrentTaskData(generation)
-  const db = await openDB()
-  try {
-    assertCurrentTaskData(generation)
-    const epoch = acceptedTaskDataEpoch
-    return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction([...stores, STORE_TASK_DATA_METADATA], mode)
-      let result: (() => T) | undefined
-      let failure: unknown
-      const read = tx.objectStore(STORE_TASK_DATA_METADATA).get(TASK_DATA_EPOCH_KEY)
-      read.onsuccess = () => {
-        try {
-          assertCurrentTaskData(generation)
-          if ((read.result?.epoch ?? INITIAL_TASK_DATA_EPOCH) !== epoch) {
-            invalidateTaskData()
-            // Abort first; refresh must not wait behind this write transaction.
-            throw taskDataAbortError()
-          }
-          result = action(tx)
-        } catch (error) {
-          failure = error
-          tx.abort()
+  const { tx } = await startTransactionWithReconnect([...stores, STORE_TASK_DATA_METADATA], mode)
+  assertCurrentTaskData(generation)
+  const epoch = acceptedTaskDataEpoch
+  return await new Promise<T>((resolve, reject) => {
+    let result: (() => T) | undefined
+    let failure: unknown
+    const read = tx.objectStore(STORE_TASK_DATA_METADATA).get(TASK_DATA_EPOCH_KEY)
+    read.onsuccess = () => {
+      try {
+        assertCurrentTaskData(generation)
+        if ((read.result?.epoch ?? INITIAL_TASK_DATA_EPOCH) !== epoch) {
+          invalidateTaskData()
+          // Abort first; refresh must not wait behind this write transaction.
+          throw taskDataAbortError()
         }
+        result = action(tx)
+      } catch (error) {
+        failure = error
+        tx.abort()
       }
-      tx.oncomplete = () => resolve(result!())
-      tx.onabort = () => {
-        reject(failure ?? tx.error ?? taskDataAbortError())
-        if (taskDataResetPending) void refreshTaskDataEpoch().catch(() => {})
-      }
-    })
-  } finally {
-    db.close()
-  }
+    }
+    tx.oncomplete = () => resolve(result!())
+    tx.onabort = () => {
+      reject(failure ?? tx.error ?? taskDataAbortError())
+      if (taskDataResetPending) void refreshTaskDataEpoch().catch(() => {})
+    }
+  })
 }
 
 function dbTransaction<T>(
@@ -277,28 +327,23 @@ export async function clearTaskData(): Promise<void> {
   ++taskDataGeneration
   try {
     const epoch = createProjectId()
-    const db = await openDB()
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([...TASK_DATA_STORES, STORE_TASK_DATA_METADATA], 'readwrite')
-        tx.oncomplete = () => {
-          acceptedTaskDataEpoch = epoch
-          taskDataResetPending = false
-          broadcastTaskDataReset(epoch)
-          resolve()
-        }
-        tx.onabort = () => reject(tx.error ?? new Error('清空任务数据失败，已回滚'))
-        try {
-          for (const name of TASK_DATA_STORES) tx.objectStore(name).clear()
-          tx.objectStore(STORE_TASK_DATA_METADATA).put({ id: TASK_DATA_EPOCH_KEY, epoch })
-        } catch (error) {
-          tx.abort()
-          reject(error)
-        }
-      })
-    } finally {
-      db.close()
-    }
+    const { tx } = await startTransactionWithReconnect([...TASK_DATA_STORES, STORE_TASK_DATA_METADATA], 'readwrite')
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => {
+        acceptedTaskDataEpoch = epoch
+        taskDataResetPending = false
+        broadcastTaskDataReset(epoch)
+        resolve()
+      }
+      tx.onabort = () => reject(tx.error ?? new Error('清空任务数据失败，已回滚'))
+      try {
+        for (const name of TASK_DATA_STORES) tx.objectStore(name).clear()
+        tx.objectStore(STORE_TASK_DATA_METADATA).put({ id: TASK_DATA_EPOCH_KEY, epoch })
+      } catch (error) {
+        tx.abort()
+        reject(error)
+      }
+    })
   } finally {
     clearingTaskData = false
   }
@@ -371,6 +416,46 @@ export function deleteAmazonPlannerSession(id: string): Promise<undefined> {
 
 export function clearAmazonPlannerSessions(): Promise<undefined> {
   return dbTransaction(STORE_AMAZON_PLANNER_SESSIONS, 'readwrite', (s) => s.clear())
+}
+
+// ===== VOC drafts =====
+
+export async function getVocDraft(): Promise<VocWorkspaceDraft | null> {
+  if (typeof indexedDB === 'undefined') return null
+  const { tx } = await startTransactionWithReconnect([STORE_VOC_DRAFTS], 'readonly')
+  return await new Promise<VocWorkspaceDraft | null>((resolve, reject) => {
+    const req = tx.objectStore(STORE_VOC_DRAFTS).get(VOC_DRAFT_RECORD_ID)
+    tx.oncomplete = () => {
+      const record = req.result as (VocWorkspaceDraft & { id?: string }) | undefined
+      if (!record) {
+        resolve(null)
+        return
+      }
+      const { id: _id, ...draft } = record
+      resolve(draft)
+    }
+    tx.onabort = () => reject(tx.error ?? new Error('读取 VOC 草稿失败'))
+  })
+}
+
+export async function putVocDraft(draft: VocWorkspaceDraft): Promise<void> {
+  if (typeof indexedDB === 'undefined') return
+  const { tx } = await startTransactionWithReconnect([STORE_VOC_DRAFTS], 'readwrite')
+  await new Promise<void>((resolve, reject) => {
+    tx.objectStore(STORE_VOC_DRAFTS).put({ id: VOC_DRAFT_RECORD_ID, ...draft })
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('保存 VOC 草稿失败'))
+  })
+}
+
+export async function deleteVocDraft(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return
+  const { tx } = await startTransactionWithReconnect([STORE_VOC_DRAFTS], 'readwrite')
+  await new Promise<void>((resolve, reject) => {
+    tx.objectStore(STORE_VOC_DRAFTS).delete(VOC_DRAFT_RECORD_ID)
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('清除 VOC 草稿失败'))
+  })
 }
 
 // ===== Images =====

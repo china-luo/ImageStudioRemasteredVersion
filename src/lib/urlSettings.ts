@@ -83,6 +83,104 @@ export function clearUrlSettingParams(searchParams: URLSearchParams) {
   for (const key of URL_SETTING_KEYS) searchParams.delete(key)
 }
 
+export function extractUrlSettingParams(search: string, hash: string): URLSearchParams {
+  const result = new URLSearchParams()
+  const searchParams = new URLSearchParams(search)
+  const qIndex = hash.indexOf('?')
+  const hashParams = qIndex >= 0 ? new URLSearchParams(hash.slice(qIndex + 1)) : new URLSearchParams()
+
+  for (const key of URL_SETTING_KEYS) {
+    const value = hashParams.get(key) ?? searchParams.get(key)
+    if (value !== null) result.set(key, value)
+  }
+  return result
+}
+
+export function clearUrlSettingParamsFromUrl(location: Pick<Location, 'pathname' | 'search' | 'hash'>): string {
+  const searchParams = new URLSearchParams(location.search)
+  clearUrlSettingParams(searchParams)
+  const nextSearch = searchParams.toString()
+
+  let nextHash = location.hash
+  const qIndex = location.hash.indexOf('?')
+  if (qIndex >= 0) {
+    const hashPrefix = location.hash.slice(0, qIndex)
+    const hashParams = new URLSearchParams(location.hash.slice(qIndex + 1))
+    clearUrlSettingParams(hashParams)
+    const nextHashQuery = hashParams.toString()
+    nextHash = nextHashQuery ? `${hashPrefix}?${nextHashQuery}` : hashPrefix
+  }
+
+  return `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}${nextHash}`
+}
+
+export interface UrlSettingsImportSummary {
+  profileCount: number
+  targets: string[]
+  includesApiKey: boolean
+  hasCustomProviders: boolean
+}
+
+export function describeUrlSettingsImport(searchParams: URLSearchParams): UrlSettingsImportSummary | null {
+  if (!hasUrlSettingParams(searchParams)) return null
+
+  const targets = new Set<string>()
+  let profileCount = 0
+  let includesApiKey = false
+  let hasCustomProviders = false
+
+  const importedSettings = getUrlSettingsPayload(searchParams)
+  if (importedSettings && typeof importedSettings === 'object' && !Array.isArray(importedSettings)) {
+    const record = importedSettings as Record<string, unknown>
+    if (Array.isArray(record.customProviders) && record.customProviders.length > 0) {
+      hasCustomProviders = true
+    }
+    if (Array.isArray(record.profiles)) {
+      for (const item of record.profiles) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const profile = item as Record<string, unknown>
+        profileCount += 1
+        const baseUrl =
+          typeof profile.baseUrl === 'string' && profile.baseUrl.trim()
+            ? normalizeBaseUrl(profile.baseUrl.trim())
+            : '默认地址'
+        targets.add(baseUrl)
+        if (typeof profile.apiKey === 'string' && profile.apiKey.trim()) {
+          includesApiKey = true
+        }
+      }
+    }
+  }
+
+  const apiUrlParam = searchParams.get('apiUrl')
+  const apiKeyParam = searchParams.get('apiKey')
+  const codexCliParam = searchParams.get('codexCli')
+  const apiModeParam = searchParams.get('apiMode')
+  const modelParam = searchParams.get('model')
+  const apiMode: ApiMode | undefined =
+    apiModeParam === 'images' || apiModeParam === 'responses' || apiModeParam === 'chat' ? apiModeParam : undefined
+  const hasLegacyOpenAIParams =
+    apiUrlParam !== null ||
+    apiKeyParam !== null ||
+    codexCliParam !== null ||
+    apiMode !== undefined ||
+    modelParam !== null
+
+  if (hasLegacyOpenAIParams) {
+    profileCount += 1
+    targets.add(apiUrlParam !== null && apiUrlParam.trim() ? normalizeBaseUrl(apiUrlParam.trim()) : '默认地址')
+    if (apiKeyParam !== null && apiKeyParam.trim()) includesApiKey = true
+  }
+
+  if (profileCount === 0 && !hasCustomProviders) return null
+  return {
+    profileCount,
+    targets: [...targets],
+    includesApiKey,
+    hasCustomProviders,
+  }
+}
+
 export function buildSettingsFromUrlParams(
   currentSettings: Partial<AppSettings> | unknown,
   searchParams: URLSearchParams,

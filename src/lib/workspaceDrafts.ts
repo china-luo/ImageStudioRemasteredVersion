@@ -151,6 +151,17 @@ export function persistableSopDraft(draft: SopWorkspaceDraft): SopWorkspaceDraft
   }
 }
 
+export function persistableVocDraft(draft: VocWorkspaceDraft): VocWorkspaceDraft {
+  return {
+    productName: draft.productName,
+    csvText: '',
+    reviewsEnvelope: null,
+    archivedReport: '',
+    error: '',
+    updatedAt: draft.updatedAt,
+  }
+}
+
 export function collectSopDraftImageIds(draft: SopWorkspaceDraft | null | undefined): string[] {
   return (draft?.referenceImages ?? []).map((image) => image.id).filter((id) => id.trim().length > 0)
 }

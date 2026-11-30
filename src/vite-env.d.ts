@@ -16,13 +16,13 @@ interface Window {
       url: string
       method?: string
       headers?: Record<string, string>
-      body?: number[]
+      body?: Uint8Array | number[]
       allowedHosts?: string[]
     }) => Promise<{
       status: number
       statusText: string
       headers: Record<string, string>
-      body: number[]
+      body: Uint8Array | number[]
     }>
     readonly getSecrets?: () => Promise<{
       apiKey: string

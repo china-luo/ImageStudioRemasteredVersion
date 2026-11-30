@@ -12,6 +12,9 @@ import {
 import { copyTextToClipboard, getClipboardFailureMessage } from '../lib/clipboard'
 import { ChartBarIcon, CodeIcon, CopyIcon, DownloadIcon, ImportIcon, RefreshIcon, UploadCloudIcon } from './icons'
 
+const MAX_VOC_FILE_BYTES = 20 * 1024 * 1024
+const MAX_INLINE_CSV_CHARS = 200_000
+
 function downloadText(filename: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
   const link = document.createElement('a')
@@ -83,6 +86,10 @@ export default function VocAmazonReviewsWorkspace() {
 
   const importFile = async (file?: File) => {
     if (!file) return
+    if (file.size > MAX_VOC_FILE_BYTES) {
+      reportImportError(new Error('评论文件过大（上限 20 MB），请拆分后导入。'))
+      return
+    }
     const request = ++importRequest.current
     try {
       if (
@@ -93,7 +100,9 @@ export default function VocAmazonReviewsWorkspace() {
         if (request === importRequest.current) applyImport(parseReviewsXlsx(buffer), '')
       } else {
         const text = await file.text()
-        if (request === importRequest.current) applyImport(parseReviewsCsv(text), text)
+        if (request === importRequest.current) {
+          applyImport(parseReviewsCsv(text), text.length <= MAX_INLINE_CSV_CHARS ? text : '')
+        }
       }
     } catch (err) {
       if (request === importRequest.current) reportImportError(err)

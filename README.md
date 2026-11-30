@@ -37,6 +37,12 @@
 
 ![跨境Image工作台：图片制作界面](./docs/images/workbench-overview.png)
 
+## v2.0.5 更新亮点
+
+- **安全与代理加固**：完整拦截 IPv4-mapped / NAT64 / 6to4 等私网地址，修复 `fc`/`fd` 公共域名误拦；URL 参数导入增加确认弹窗；Nginx `Referrer-Policy` 收紧为 `strict-origin-when-cross-origin`。
+- **数据与性能优化**：桌面端 IPC 二进制改用 `Uint8Array`；IndexedDB 连接复用；VOC 评论草稿迁至 IndexedDB，并由轻量化 OOXML 解析器替代 `xlsx`；缩略图回填并发控制、流式 ZIP 备份导出与构建哈希化 Service Worker 缓存。
+- **依赖安全与界面优化**：升级 Electron 45.5 与 `streamdown` 2.8.1，清理未挂载旧代码并懒加载重型弹窗；优化左侧悬浮分组导航栏，并在第 1 步参考图上传区新增多配件上传建议。
+
 ## v2.0.4 更新亮点
 
 - **提交前核对生图请求**：在「图片制作」展开「生图请求预览」，可查看模型、尺寸、实际发送的提示词与参考图顺序，并复制同一份提示词。
@@ -118,7 +124,7 @@
 
 从 [GitHub Releases](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/latest) 下载最新 x64 安装包。桌面版通过 Electron 主进程使用受控网络通道，更适合日常生产、跨域受限接口和本地文件交付。
 
-本次版本：[**v2.0.4**](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/tag/v2.0.4)
+本次版本：[**v2.0.5**](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/tag/v2.0.5)
 
 ### 静态部署
 

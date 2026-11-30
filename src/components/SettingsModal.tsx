@@ -474,30 +474,28 @@ export default function SettingsModal() {
     const url = new URL(window.location.href)
     url.search = ''
     url.hash = ''
+    const params = new URLSearchParams()
 
     if (profile.provider === 'openai') {
       const baseUrl = profile.baseUrl.trim() || DEFAULT_SETTINGS.baseUrl
-      url.searchParams.set(
-        'apiUrl',
-        options.useNewApiAddress && !options.includeApiKey ? '{address}' : normalizeBaseUrl(baseUrl),
-      )
+      params.set('apiUrl', options.useNewApiAddress && !options.includeApiKey ? '{address}' : normalizeBaseUrl(baseUrl))
       if (options.includeApiKey && profile.apiKey.trim()) {
-        url.searchParams.set('apiKey', profile.apiKey.trim())
+        params.set('apiKey', profile.apiKey.trim())
       } else if (!options.includeApiKey && options.useNewApiKey) {
-        url.searchParams.set('apiKey', '{key}')
+        params.set('apiKey', '{key}')
       }
-      url.searchParams.set('apiMode', profile.apiMode)
+      params.set('apiMode', profile.apiMode)
       const model = profile.model.trim() || getDefaultModelForMode(profile.apiMode)
-      url.searchParams.set('model', !options.includeApiKey && options.useNewApiModel ? '{model}' : model)
-      if (profile.codexCli) url.searchParams.set('codexCli', 'true')
+      params.set('model', !options.includeApiKey && options.useNewApiModel ? '{model}' : model)
+      if (profile.codexCli) params.set('codexCli', 'true')
 
-      let result = url.toString()
+      let query = params.toString()
       if (!options.includeApiKey) {
-        if (options.useNewApiAddress) result = result.replace('%7Baddress%7D', '{address}')
-        if (options.useNewApiKey) result = result.replace('%7Bkey%7D', '{key}')
-        if (options.useNewApiModel) result = result.replace('%7Bmodel%7D', '{model}')
+        if (options.useNewApiAddress) query = query.replace('%7Baddress%7D', '{address}')
+        if (options.useNewApiKey) query = query.replace('%7Bkey%7D', '{key}')
+        if (options.useNewApiModel) query = query.replace('%7Bmodel%7D', '{model}')
       }
-      return result
+      return `${url.toString()}#/?${query}`
     }
 
     const provider = draft.customProviders.find((item) => item.id === profile.provider)
@@ -510,7 +508,7 @@ export default function SettingsModal() {
       if (options.useNewApiKey) importProfile.apiKey = '{key}'
       if (options.useNewApiModel) importProfile.model = '{model}'
     }
-    url.searchParams.set(
+    params.set(
       'settings',
       JSON.stringify({
         customProviders: provider ? [provider] : [],
@@ -518,13 +516,13 @@ export default function SettingsModal() {
       }),
     )
 
-    let result = url.toString()
+    let query = params.toString()
     if (!options.includeApiKey) {
-      if (options.useNewApiAddress) result = result.replace(/%7Baddress%7D/g, '{address}')
-      if (options.useNewApiKey) result = result.replace(/%7Bkey%7D/g, '{key}')
-      if (options.useNewApiModel) result = result.replace(/%7Bmodel%7D/g, '{model}')
+      if (options.useNewApiAddress) query = query.replace(/%7Baddress%7D/g, '{address}')
+      if (options.useNewApiKey) query = query.replace(/%7Bkey%7D/g, '{key}')
+      if (options.useNewApiModel) query = query.replace(/%7Bmodel%7D/g, '{model}')
     }
-    return result
+    return `${url.toString()}#/?${query}`
   }
 
   const copyProfileImportUrl = async (profile: ApiProfile, options: CopyImportUrlOptions) => {

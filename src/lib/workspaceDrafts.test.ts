@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractEnglishImagePrompt, normalizeVocDraft } from './workspaceDrafts'
+import { extractEnglishImagePrompt, normalizeVocDraft, persistableVocDraft } from './workspaceDrafts'
 
 describe('SOP / VOC workspace guards', () => {
   it('returns empty when the English prompt chapter is missing', () => {
@@ -40,6 +40,28 @@ describe('SOP / VOC workspace guards', () => {
       reviewsEnvelope,
       error: '',
       updatedAt: 0,
+    })
+  })
+
+  it('strips heavy VOC review data when persisting to localStorage', () => {
+    const slim = persistableVocDraft({
+      productName: 'Travel Mug',
+      csvText: 'rating,body\n5,Great',
+      reviewsEnvelope: {
+        meta: { source: 'csv' },
+        reviews: [{ body: 'Great', rating: 5, title: '' }],
+      },
+      archivedReport: 'Legacy report',
+      error: 'Some error',
+      updatedAt: 12345,
+    })
+    expect(slim).toEqual({
+      productName: 'Travel Mug',
+      csvText: '',
+      reviewsEnvelope: null,
+      archivedReport: '',
+      error: '',
+      updatedAt: 12345,
     })
   })
 })

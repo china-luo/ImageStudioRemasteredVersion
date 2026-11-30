@@ -1950,6 +1950,7 @@ export default function AmazonPlanner({
   }, [promptEditor])
 
   const finalsCount = Object.keys(project.finals).length
+  const doneProjectTasksCount = projectTasks(tasks, project.id).filter((task) => task.status === 'done').length
 
   return (
     <section className="planner-workspace">
@@ -1979,69 +1980,114 @@ export default function AmazonPlanner({
           />
         )}
       </div>
-      <nav data-no-drag-select aria-label="制作阶段" className="planner-stages">
-        {(
-          [
-            ['details', '商品资料', '标题、站点与参考图', Boolean(listingText.trim()) && hasPlanOptions],
-            ['style', '策划与风格', '查看候选并选择风格', Boolean(selectedStyleCandidate)],
+      <div data-no-drag-select className="planner-workflow-bar">
+        <nav aria-label="制作阶段" className="planner-stages">
+          {(
             [
-              'production',
-              '图片制作',
-              '逐张检查与提交生成',
-              projectTasks(tasks, project.id).some((task) => task.status === 'done'),
-            ],
-            ['results', '筛选与导出', '版本定稿与项目导出', finalsCount > 0],
-          ] as const
-        ).map(([value, label, description, completed], index) => (
-          <button
-            type="button"
-            key={value}
-            aria-current={stage === value ? 'step' : undefined}
-            title={`${label}（Alt+${index + 1}）`}
-            onClick={() => setStage(value)}
-            className="planner-stage"
-          >
+              [
+                'details',
+                '商品资料',
+                '标题、站点与参考图',
+                Boolean(listingText.trim()) && hasPlanOptions,
+                hasPlanOptions
+                  ? '已策划'
+                  : inputImages.length > 0
+                    ? `${inputImages.length} 张参考图`
+                    : listingText.trim()
+                      ? '已填写'
+                      : '当前填写',
+              ],
+              [
+                'style',
+                '策划与风格',
+                '查看候选并选择风格',
+                Boolean(selectedStyleCandidate),
+                selectedStyleCandidate ? '已选风格' : hasPlanOptions ? `${visiblePlanCount} 方案` : '待策划',
+              ],
+              [
+                'production',
+                '图片制作',
+                '逐张检查与提交生成',
+                doneProjectTasksCount > 0,
+                doneProjectTasksCount > 0 ? `已出 ${doneProjectTasksCount} 图` : hasPlanOptions ? '可制作' : '待制作',
+              ],
+              [
+                'results',
+                '筛选与导出',
+                '版本定稿与项目导出',
+                finalsCount > 0,
+                finalsCount > 0 ? `${finalsCount} 定稿` : doneProjectTasksCount > 0 ? '可筛选' : '待导出',
+              ],
+            ] as const
+          ).map(([value, label, description, completed, metaText], index) => {
+            const isActive = stage === value
+            return (
+              <button
+                type="button"
+                key={value}
+                aria-current={isActive ? 'step' : undefined}
+                data-completed={completed ? 'true' : undefined}
+                title={`${label}（Alt+${index + 1}）`}
+                onClick={() => setStage(value)}
+                className="planner-stage"
+              >
+                <span
+                  className={`planner-stage-number ${
+                    completed && !isActive
+                      ? '!border-emerald-500/35 !bg-emerald-500/15 !text-emerald-600 dark:!text-emerald-400'
+                      : ''
+                  }`}
+                >
+                  {completed && !isActive ? <CheckIcon className="h-3.5 w-3.5" /> : index + 1}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold leading-tight">{label}</span>
+                  <span className="planner-stage-description truncate">{description}</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`planner-stage-meta ${
+                    isActive ? 'planner-stage-meta--active' : completed ? 'planner-stage-meta--done' : ''
+                  }`}
+                >
+                  {isActive && value === 'details' && !hasPlanOptions && !listingText.trim() && inputImages.length === 0
+                    ? '进行中'
+                    : isActive && metaText.startsWith('待')
+                      ? '当前'
+                      : metaText}
+                </span>
+              </button>
+            )
+          })}
+        </nav>
+        <div className="planner-stage-status" role="status">
+          <span className="flex min-w-0 items-center gap-2">
             <span
-              className={`planner-stage-number ${
-                completed && stage !== value
-                  ? '!border-emerald-500/40 !bg-emerald-500/15 !text-emerald-600 dark:!text-emerald-400'
-                  : ''
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                isPlanning || isGeneratingStyleImages
+                  ? 'animate-pulse bg-[var(--accent)]'
+                  : hasPlanOptions
+                    ? 'bg-emerald-500'
+                    : 'bg-[var(--accent)]/60'
               }`}
-            >
-              {completed && stage !== value ? <CheckIcon className="h-3.5 w-3.5" /> : index + 1}
+            />
+            <span className="truncate">
+              {isPlanning
+                ? 'AI 策划进行中，可自由切换阶段查看已有内容'
+                : isGeneratingStyleImages
+                  ? '风格板生成中，可继续查看图片方案'
+                  : hasPlanOptions
+                    ? `已生成 ${visiblePlanCount} 个图片方案 · ${selectedStyleCandidate ? `当前风格「${selectedStyleCandidate.label}」` : '建议先生成并选择风格板'}`
+                    : '第 1 步：粘贴标题与五点描述并上传产品参考图，点击下方「AI策划」生成整套方案（支持 Alt+1~4 快捷切换阶段）'}
             </span>
-            <span className="min-w-0">
-              <span className="block truncate font-semibold">{label}</span>
-              <span className="planner-stage-description truncate">{description}</span>
-            </span>
-          </button>
-        ))}
-      </nav>
-      <div data-no-drag-select className="planner-stage-status" role="status">
-        <span className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={`h-2 w-2 shrink-0 rounded-full ${
-              isPlanning || isGeneratingStyleImages
-                ? 'animate-pulse bg-[var(--accent)]'
-                : hasPlanOptions
-                  ? 'bg-emerald-500'
-                  : 'bg-[var(--text-3)]'
-            }`}
-          />
-          {isPlanning
-            ? 'AI 策划进行中，可切换阶段查看已有内容'
-            : isGeneratingStyleImages
-              ? '风格板生成中，可继续查看图片方案'
-              : hasPlanOptions
-                ? '已有 ' + visiblePlanCount + ' 个方案 · ' + (selectedStyleCandidate ? '已选择风格' : '风格待选择')
-                : '从商品资料开始，粘贴标题与五点描述后生成策划。'}
-        </span>
-        {hasPlanOptions && stage === 'details' && (
-          <button type="button" onClick={() => setStage('style')}>
-            查看策划与风格 →
-          </button>
-        )}
+          </span>
+          {hasPlanOptions && stage === 'details' && (
+            <button type="button" onClick={() => setStage('style')}>
+              查看策划与风格 →
+            </button>
+          )}
+        </div>
       </div>
       <div data-no-drag-select hidden={stage !== 'details'} className="planner-details">
         <div className="min-w-0 space-y-4">
@@ -2260,6 +2306,13 @@ export default function AmazonPlanner({
                 <span className="text-xs text-[var(--text-3)]">支持拖拽图片到此处、多选或粘贴上传（最多 16 张）</span>
               </button>
             )}
+
+            <p className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--surface-inset)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--text-2)]">
+              <strong className="font-semibold text-[var(--text-1)]">多配件上传建议：</strong>
+              若产品包含收纳包、线材、转接头、说明书等配件，且需要生成「配件清单 / What’s
+              Included」类附图，请一并上传全部配件实物图；建议将多件配件摆拍为 1～2
+              张清晰全家福或拼图，既节省参考图名额、保持比例一致，也可避免生图模型因缺少实物参考而拒画或臆造。
+            </p>
 
             {atImageLimit && (
               <div className="ui-callout ui-callout-warning mt-3 py-2 text-xs">
@@ -2489,6 +2542,9 @@ export default function AmazonPlanner({
         )}
         {!hasPlanOptions && (
           <div className="planner-empty">
+            <span className="planner-empty-icon" aria-hidden="true">
+              <SparklesIcon className="h-5 w-5" />
+            </span>
             <h3>先生成图片策划</h3>
             <p>有了商品方案后，这里会显示风格候选和风格板。</p>
             <button type="button" onClick={() => setStage('details')}>
@@ -2516,7 +2572,10 @@ export default function AmazonPlanner({
           className="planner-slot-list"
         >
           {plannerMode === 'listing' && imagePlans.length > 0 && (
-            <div className={`mb-4 rounded-xl border p-3.5 transition ${getGuidePanelClass(planListGuideActive)}`}>
+            <div
+              data-slot-list-panel
+              className={`mb-4 rounded-xl border p-3.5 transition ${getGuidePanelClass(planListGuideActive)}`}
+            >
               {planListGuideActive && <div className={GUIDE_HINT_CLASS}>{guideState.message}</div>}
               <div className="mb-3 flex flex-col gap-2.5">
                 <div>
@@ -2626,7 +2685,10 @@ export default function AmazonPlanner({
             </div>
           )}
           {plannerMode === 'aplus' && aPlusPlansWithSizes.length > 0 && (
-            <div className={`mb-4 rounded-xl border p-3.5 transition ${getGuidePanelClass(planListGuideActive)}`}>
+            <div
+              data-slot-list-panel
+              className={`mb-4 rounded-xl border p-3.5 transition ${getGuidePanelClass(planListGuideActive)}`}
+            >
               {planListGuideActive && <div className={GUIDE_HINT_CLASS}>{guideState.message}</div>}
               <div className="mb-3 flex flex-col gap-2.5">
                 <div>
@@ -2758,12 +2820,21 @@ export default function AmazonPlanner({
             </div>
           )}
           {!hasPlanOptions && (
-            <div className="planner-empty">
-              <h3>还没有图片方案</h3>
-              <p>先填写商品资料并生成策划。</p>
-              <button type="button" onClick={() => setStage('details')}>
-                返回商品资料
-              </button>
+            <div className="space-y-3">
+              <div>
+                <div className="text-sm font-bold text-[var(--text-1)]">图片位列表</div>
+                <div className="mt-0.5 text-xs text-[var(--text-3)]">生成策划后将在此展示全部图片位</div>
+              </div>
+              <div className="planner-empty planner-empty--compact">
+                <span className="planner-empty-icon" aria-hidden="true">
+                  <SparklesIcon className="h-4 w-4" />
+                </span>
+                <h3>还没有图片方案</h3>
+                <p>先填写商品资料并生成 AI 策划，即可按图片位逐张出图。</p>
+                <button type="button" onClick={() => setStage('details')}>
+                  返回商品资料
+                </button>
+              </div>
             </div>
           )}
         </aside>
@@ -2776,9 +2847,11 @@ export default function AmazonPlanner({
           <div className="planner-panel-heading">
             <div>
               <p>当前图片方案</p>
-              <h3>{actionSlot ? actionSlot + ' · ' + actionLabel : '选择一个图片位'}</h3>
+              <h3>
+                {actionSlot ? actionSlot + ' · ' + actionLabel : hasPlanOptions ? '选择一个图片位' : '等待生成图片方案'}
+              </h3>
             </div>
-            <span>{actionPositionLabel}</span>
+            <span>{hasPlanOptions ? actionPositionLabel : '待策划'}</span>
           </div>
           {hasSelectedPlan ? (
             <>
@@ -2852,7 +2925,20 @@ export default function AmazonPlanner({
             </>
           ) : (
             <div className="planner-empty">
-              <p>选择左侧图片位，在这里查看完整策划内容。</p>
+              <span className="planner-empty-icon" aria-hidden="true">
+                <PhotoIcon className="h-5 w-5" />
+              </span>
+              {hasPlanOptions ? (
+                <>
+                  <h3>选择一个图片位</h3>
+                  <p>从左侧列表点击任意图片位，即可在这里查看完整策划内容、原始提示词与生成记录。</p>
+                </>
+              ) : (
+                <>
+                  <h3>暂无可预览的图片方案</h3>
+                  <p>完成商品资料填写与 AI 策划后，可在此逐张查看画面目标、构图要求、负面词及生成版本。</p>
+                </>
+              )}
             </div>
           )}
         </section>
@@ -2872,170 +2958,175 @@ export default function AmazonPlanner({
           </details>
         </section>
         <aside data-no-drag-select aria-label="生成操作与设置" className="planner-generation-settings">
-          <div data-no-drag-select hidden={stage !== 'production'}>
-            {showStickyActions && (
-              <>
-                <div
-                  data-amazon-action-bar
-                  className={`rounded-xl border p-3.5 transition ${getGuidePanelClass(actionBarGuideActive)}`}
-                >
-                  <div className="flex flex-col gap-3">
-                    {actionBarGuideActive && <div className={GUIDE_HINT_CLASS}>{guideState.message}</div>}
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
+          <div className="planner-generation-sticky">
+            <div data-no-drag-select hidden={stage !== 'production'}>
+              {showStickyActions && (
+                <>
+                  <div
+                    data-amazon-action-bar
+                    className={`rounded-xl border p-3.5 transition ${getGuidePanelClass(actionBarGuideActive)}`}
+                  >
+                    <div className="flex flex-col gap-3">
+                      {actionBarGuideActive && <div className={GUIDE_HINT_CLASS}>{guideState.message}</div>}
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md bg-[var(--cta-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--cta-fg)]">
+                              {actionSlot ?? (plannerMode === 'aplus' ? 'A+' : '当前')}
+                            </span>
+                            <span className="truncate text-sm font-bold text-[var(--text-1)]">
+                              {actionLabel ?? (plannerMode === 'aplus' ? '请选择 A+ 模块' : '当前图片方案')}
+                            </span>
+                            <span className="rounded-md bg-[var(--surface-inset)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-3)]">
+                              {actionPositionLabel}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-[var(--text-3)]">
+                            {activeGenerationParams.size} / {activeGenerationParams.output_format.toUpperCase()} /{' '}
+                            {activeGenerationParams.quality}
+                            {plannerMode === 'aplus' && selectedAPlusPlan
+                              ? ` · 上传建议 ${selectedAPlusPlan.uploadSize}`
+                              : ''}
+                          </div>
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-md bg-[var(--cta-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--cta-fg)]">
-                            {actionSlot ?? (plannerMode === 'aplus' ? 'A+' : '当前')}
-                          </span>
-                          <span className="truncate text-sm font-bold text-[var(--text-1)]">
-                            {actionLabel ?? (plannerMode === 'aplus' ? '请选择 A+ 模块' : '当前图片方案')}
-                          </span>
-                          <span className="rounded-md bg-[var(--surface-inset)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-3)]">
-                            {actionPositionLabel}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-[11px] text-[var(--text-3)]">
-                          {activeGenerationParams.size} / {activeGenerationParams.output_format.toUpperCase()} /{' '}
-                          {activeGenerationParams.quality}
-                          {plannerMode === 'aplus' && selectedAPlusPlan
-                            ? ` · 上传建议 ${selectedAPlusPlan.uploadSize}`
-                            : ''}
+                          <button
+                            type="button"
+                            onClick={() => stepVisiblePlan(-1)}
+                            disabled={!canGoPrev}
+                            className="ui-btn ui-btn-sm h-8 px-2"
+                          >
+                            <ChevronLeftIcon className="h-3.5 w-3.5" />
+                            上一张
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => stepVisiblePlan(1)}
+                            disabled={!canGoNext}
+                            className={`ui-btn ui-btn-sm h-8 px-2 ${currentActionSubmitted && canGoNext ? 'ui-btn-accent' : ''}`}
+                          >
+                            下一张
+                            <ChevronRightIcon className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => stepVisiblePlan(-1)}
-                          disabled={!canGoPrev}
-                          className="ui-btn ui-btn-sm h-8 px-2"
-                        >
-                          <ChevronLeftIcon className="h-3.5 w-3.5" />
-                          上一张
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => stepVisiblePlan(1)}
-                          disabled={!canGoNext}
-                          className={`ui-btn ui-btn-sm h-8 px-2 ${currentActionSubmitted && canGoNext ? 'ui-btn-accent' : ''}`}
-                        >
-                          下一张
-                          <ChevronRightIcon className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
 
-                    <div
-                      className={`ui-callout py-2 text-xs font-medium ${
-                        currentActionSubmitted
-                          ? 'ui-callout-success'
-                          : currentActionFilled
-                            ? 'ui-callout-accent'
-                            : 'border-[var(--line)] bg-[var(--surface-inset)] text-[var(--text-2)]'
-                      }`}
-                    >
-                      {actionGuidance}
-                      {mainStyleGuidance && (
-                        <span className="mt-1 block text-[11px] font-normal opacity-80">{mainStyleGuidance}</span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      {actionProgressSteps.map((step) => (
-                        <div
-                          key={step.label}
-                          className={`rounded-lg border px-2 py-1.5 ${getActionStepClass(step.status)}`}
-                        >
-                          <div className="truncate text-[10px] font-bold">{step.label}</div>
-                          <div className="mt-0.5 truncate text-[10px] opacity-80">{step.detail}</div>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={openPromptEditor}
-                        disabled={actionDisabled}
-                        className="ui-btn ui-btn-sm h-9 px-2"
-                      >
-                        <EyeIcon className="h-3.5 w-3.5" />
-                        提示词
-                      </button>
-                      <button
-                        type="button"
-                        onClick={copyPrompt}
-                        disabled={actionDisabled}
-                        className="ui-btn ui-btn-sm h-9 px-2"
-                      >
-                        <CopyIcon className="h-3.5 w-3.5" />
-                        复制
-                      </button>
-                      <button
-                        type="button"
-                        onClick={previewActiveRequest}
-                        disabled={actionDisabled}
-                        className={`ui-btn ui-btn-sm h-9 px-2 ${
-                          currentActionFilled
-                            ? '!border-transparent !bg-emerald-600 !text-white hover:!bg-emerald-500'
-                            : 'ui-btn-soft'
+                      <div
+                        className={`ui-callout py-2 text-xs font-medium ${
+                          currentActionSubmitted
+                            ? 'ui-callout-success'
+                            : currentActionFilled
+                              ? 'ui-callout-accent'
+                              : 'border-[var(--line)] bg-[var(--surface-inset)] text-[var(--text-2)]'
                         }`}
                       >
-                        {currentActionFilled ? (
-                          <CheckIcon className="h-3.5 w-3.5" />
-                        ) : (
-                          <PhotoIcon className="h-3.5 w-3.5" />
+                        {actionGuidance}
+                        {mainStyleGuidance && (
+                          <span className="mt-1 block text-[11px] font-normal opacity-80">{mainStyleGuidance}</span>
                         )}
-                        {currentActionFilled ? '已准备' : '准备'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={applyAndSubmit}
-                        disabled={submitDisabled}
-                        className="ui-btn ui-btn-primary col-span-3 h-10 text-sm"
-                      >
-                        <SparklesIcon className="h-4 w-4" />
-                        {isSubmitting || currentSlotRunning
-                          ? '生成中…'
-                          : currentActionSubmitted
-                            ? '生成新版本'
-                            : '提交生成'}
-                      </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {actionProgressSteps.map((step) => (
+                          <div
+                            key={step.label}
+                            className={`rounded-lg border px-2 py-1.5 ${getActionStepClass(step.status)}`}
+                          >
+                            <div className="truncate text-[10px] font-bold">{step.label}</div>
+                            <div className="mt-0.5 truncate text-[10px] opacity-80">{step.detail}</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={openPromptEditor}
+                          disabled={actionDisabled}
+                          className="ui-btn ui-btn-sm h-9 px-2"
+                        >
+                          <EyeIcon className="h-3.5 w-3.5" />
+                          提示词
+                        </button>
+                        <button
+                          type="button"
+                          onClick={copyPrompt}
+                          disabled={actionDisabled}
+                          className="ui-btn ui-btn-sm h-9 px-2"
+                        >
+                          <CopyIcon className="h-3.5 w-3.5" />
+                          复制
+                        </button>
+                        <button
+                          type="button"
+                          onClick={previewActiveRequest}
+                          disabled={actionDisabled}
+                          className={`ui-btn ui-btn-sm h-9 px-2 ${
+                            currentActionFilled
+                              ? '!border-transparent !bg-emerald-600 !text-white hover:!bg-emerald-500'
+                              : 'ui-btn-soft'
+                          }`}
+                        >
+                          {currentActionFilled ? (
+                            <CheckIcon className="h-3.5 w-3.5" />
+                          ) : (
+                            <PhotoIcon className="h-3.5 w-3.5" />
+                          )}
+                          {currentActionFilled ? '已准备' : '准备'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={applyAndSubmit}
+                          disabled={submitDisabled}
+                          className="ui-btn ui-btn-primary col-span-3 h-10 text-sm"
+                        >
+                          <SparklesIcon className="h-4 w-4" />
+                          {isSubmitting || currentSlotRunning
+                            ? '生成中…'
+                            : currentActionSubmitted
+                              ? '生成新版本'
+                              : '提交生成'}
+                        </button>
+                      </div>
                     </div>
                   </div>
+                </>
+              )}
+              {hasPlanOptions && (
+                <button type="button" className="planner-secondary-link" onClick={() => setStage('style')}>
+                  {selectedStyleCandidate ? '当前风格：' + selectedStyleCandidate.label + ' · 更换' : '前往选择风格板'}
+                </button>
+              )}
+              <details className={`planner-disclosure ${showStickyActions || hasPlanOptions ? 'mt-3' : ''}`}>
+                <summary>生成检查与规格</summary>
+                <div className="grid grid-cols-2 gap-2">
+                  {checks.map((check) => (
+                    <div
+                      key={check.label}
+                      className={`rounded-xl border px-3 py-2 ${check.status === 'ready' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-200' : check.status === 'missing' ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-200' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200'}`}
+                    >
+                      <div className="text-xs font-semibold">{check.label}</div>
+                      <div className="mt-0.5 text-[11px] opacity-80">{check.detail}</div>
+                    </div>
+                  ))}
                 </div>
-              </>
-            )}
-            {hasPlanOptions && (
-              <button type="button" className="planner-secondary-link" onClick={() => setStage('style')}>
-                {selectedStyleCandidate ? '当前风格：' + selectedStyleCandidate.label + ' · 更换' : '前往选择风格板'}
+              </details>
+            </div>
+            <details
+              className={`planner-disclosure ${stage === 'production' ? 'mt-3' : ''}`}
+              open={stage === 'results' ? true : undefined}
+            >
+              <summary>
+                通用生图输入栏 <span>提示词、模型与高级参数</span>
+              </summary>
+              {generationPanel}
+            </details>
+            {stage === 'production' && (
+              <button type="button" className="planner-secondary-link" onClick={() => setStage('results')}>
+                查看生成记录与导出 →
               </button>
             )}
-            <details className="planner-disclosure mt-3">
-              <summary>生成检查与规格</summary>
-              <div className="grid grid-cols-2 gap-2">
-                {checks.map((check) => (
-                  <div
-                    key={check.label}
-                    className={`rounded-xl border px-3 py-2 ${check.status === 'ready' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-200' : check.status === 'missing' ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-200' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200'}`}
-                  >
-                    <div className="text-xs font-semibold">{check.label}</div>
-                    <div className="mt-0.5 text-[11px] opacity-80">{check.detail}</div>
-                  </div>
-                ))}
-              </div>
-            </details>
           </div>
-          <details className="planner-disclosure mt-3" open={stage === 'results' ? true : undefined}>
-            <summary>
-              通用生图输入栏 <span>提示词、模型与高级参数</span>
-            </summary>
-            {generationPanel}
-          </details>
-          {stage === 'production' && (
-            <button type="button" className="planner-secondary-link" onClick={() => setStage('results')}>
-              查看生成记录与导出 →
-            </button>
-          )}
         </aside>
       </div>
       {promptEditor && (

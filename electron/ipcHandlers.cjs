@@ -120,7 +120,15 @@ function createIpcHandlers({ app, fs, safeStorage, fetchImpl = fetch, lookupHost
           ? payload.allowedHosts.filter((item) => typeof item === 'string')
           : []
         let headers = new Headers(payload?.headers && typeof payload.headers === 'object' ? payload.headers : {})
-        const body = Array.isArray(payload?.body) ? Buffer.from(payload.body) : undefined
+        const rawBody = payload?.body
+        const body =
+          rawBody instanceof Uint8Array
+            ? Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength)
+            : rawBody instanceof ArrayBuffer
+              ? Buffer.from(rawBody)
+              : Array.isArray(rawBody)
+                ? Buffer.from(rawBody)
+                : undefined
 
         for (let redirects = 0; ; redirects++) {
           signal.throwIfAborted()
@@ -170,7 +178,7 @@ function createIpcHandlers({ app, fs, safeStorage, fetchImpl = fetch, lookupHost
             status: response.status,
             statusText: response.statusText,
             headers: Object.fromEntries(response.headers.entries()),
-            body: Array.from(bytes),
+            body: bytes,
           }
         }
       } finally {

@@ -52,7 +52,7 @@ function withAllowedHostsHeader(request: Request, extraHosts: string[]): Request
   return new Request(request, { headers })
 }
 
-async function readRequestBody(request: Request): Promise<number[] | undefined> {
+async function readRequestBody(request: Request): Promise<Uint8Array | undefined> {
   if (request.bodyUsed) throw new TypeError('Request body has already been consumed')
   if (!request.body) return undefined
   const reader = request.body.getReader()
@@ -77,7 +77,7 @@ async function readRequestBody(request: Request): Promise<number[] | undefined> 
       bytes.set(chunk, offset)
       offset += chunk.length
     }
-    return Array.from(bytes)
+    return bytes
   } finally {
     request.signal.removeEventListener('abort', onAbort)
     reader.releaseLock()
@@ -128,7 +128,10 @@ async function fetchViaDesktop(request: Request): Promise<Response> {
       dispatched = true
       const result = await desktop.fetch!(payload)
       signal.throwIfAborted()
-      return new Response([204, 205, 304].includes(result.status) ? null : new Uint8Array(result.body), {
+      const responseBody = [204, 205, 304].includes(result.status)
+        ? null
+        : ((result.body instanceof Uint8Array ? result.body : new Uint8Array(result.body)) as BodyInit)
+      return new Response(responseBody, {
         status: result.status,
         statusText: result.statusText,
         headers: result.headers,

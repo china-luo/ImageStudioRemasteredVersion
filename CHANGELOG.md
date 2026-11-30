@@ -1,6 +1,17 @@
 # 更新日志
 
 <details open>
+<summary><strong>2026-11-30</strong> - V2.0.5 安全加固、依赖升级与工作台优化</summary>
+
+- **网络守卫与代理安全加固**：实现完整 8 段 IPv6 / IPv4-mapped / NAT64 / 6to4 私网拦截，修复 `fc`/`fd` 公共域名误拦；收紧自定义主机白名单精确匹配与本地动态代理 DNS IP 绑定。
+- **URL 导入确认与隐私收紧**：URL 导入配置改用 `#/?` fragment 并增加目标地址确认弹窗；Nginx `Referrer-Policy` 收紧为 `strict-origin-when-cross-origin`。
+- **数据与性能升级**：桌面端 IPC 改用 `Uint8Array` 传输二进制；IndexedDB 连接复用；VOC 评论草稿迁至 IndexedDB 并增加 `localStorage` 配额保护；新增基于 `fflate` 的轻量化 OOXML 解析器替代 `xlsx`；缩略图回填并发锁与流式 ZIP 备份导出；Service Worker 按构建产物哈希自动轮换缓存。
+- **依赖与体积优化**：升级 Electron 45.5、`fflate` 0.8.3 与 `streamdown` 2.8.1，生产依赖安全审计零漏洞；清理未挂载旧代码与冗余依赖，弹窗按需懒加载。
+- **工作台体验优化**：左侧悬浮分组导航栏优化；第 1 步「商品资料」参考图上传区新增多配件上传建议提示。
+
+</details>
+
+<details open>
 <summary><strong>2026-11-25</strong> - V2.0.4 生图请求预览与提交修复</summary>
 
 - 「图片制作」新增生图请求预览，可在提交前查看当前图片位的模型、尺寸、最终提示词和参考图顺序；复制与预览使用同一文本。

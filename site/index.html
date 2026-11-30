@@ -28,11 +28,13 @@
           var search = window.location.search || ''
           var hash = window.location.hash || ''
           var params = new URLSearchParams(search)
+          var hashQueryIndex = hash.indexOf('?')
+          var hashParams = new URLSearchParams(hashQueryIndex >= 0 ? hash.slice(hashQueryIndex + 1) : '')
           var settingKeys = ['settings', 'apiUrl', 'apiKey', 'codexCli', 'apiMode', 'model']
           var hasAppQuery = settingKeys.some(function (k) {
-            return params.has(k)
+            return params.has(k) || hashParams.has(k)
           })
-          var normalizedHash = hash.replace(/\/+$/, '')
+          var normalizedHash = hash.split('?')[0].replace(/\/+$/, '')
           var isAppHash =
             normalizedHash === '#/' ||
             normalizedHash === '#/editor' ||
@@ -1131,7 +1133,7 @@
             </svg>
           </span>
           <span>跨境<span class="brand-accent">Image</span>工作台</span>
-          <span class="version-chip" data-release-tag>v2.0.4</span>
+          <span class="version-chip" data-release-tag>v2.0.5</span>
         </a>
 
         <nav class="nav-links" aria-label="页面导航">
@@ -1176,7 +1178,7 @@
         <div class="container">
           <div class="eyebrow">
             <span class="status-dot" aria-hidden="true"></span>
-            <span><strong data-release-tag>v2.0.4</strong> 正式发布 · MIT 开源 · 本地优先 AI 商品视觉工作流</span>
+            <span><strong data-release-tag>v2.0.5</strong> 正式发布 · MIT 开源 · 本地优先 AI 商品视觉工作流</span>
           </div>
 
           <h1>

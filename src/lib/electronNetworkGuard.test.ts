@@ -14,6 +14,37 @@ describe('Electron IPC network guard', () => {
     expect(electronGuard.DEFAULT_PROXY_ALLOWED_HOSTS).toEqual(DEFAULT_PROXY_ALLOWED_HOSTS)
   })
 
+  it('blocks IPv4-mapped IPv6 forms while allowing fc/fd public domains', () => {
+    for (const host of [
+      '[::ffff:127.0.0.1]',
+      '[::ffff:7f00:1]',
+      '[::ffff:a9fe:a9fe]',
+      '[::ffff:c0a8:101]',
+      '64:ff9b::7f00:1',
+    ]) {
+      expect(
+        electronGuard.evaluateDesktopFetchRequest({
+          origin: 'file://',
+          method: 'GET',
+          hostname: host,
+          pathname: '/latest',
+          protocol: 'http:',
+        }).error,
+      ).toBe('Forbidden private address')
+    }
+    for (const host of ['fdic.gov', 'fcbarcelona.com', 'fd.example.com']) {
+      expect(
+        electronGuard.evaluateDesktopFetchRequest({
+          origin: 'file://',
+          method: 'GET',
+          hostname: host,
+          pathname: '/image.png',
+          protocol: 'https:',
+        }),
+      ).toEqual({ ok: true })
+    }
+  })
+
   it('still rejects unsupported custom POST paths even for an authorized public API host', () => {
     expect(
       electronGuard.evaluateDesktopFetchRequest({

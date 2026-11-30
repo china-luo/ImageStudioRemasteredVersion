@@ -499,8 +499,8 @@ export default function SettingsApiTab(props: SettingsApiTabProps) {
                         </span>
                       ) : (
                         <span>
-                          支持通过查询参数覆盖：
-                          <code className="bg-gray-100 dark:bg-white/[0.06] px-1 py-0.5 rounded">?apiUrl=</code>
+                          支持通过链接参数导入（需确认）：
+                          <code className="bg-gray-100 dark:bg-white/[0.06] px-1 py-0.5 rounded">#/?apiUrl=</code>
                         </span>
                       )}
                     </div>
@@ -601,8 +601,8 @@ export default function SettingsApiTab(props: SettingsApiTabProps) {
                     </button>
                   </div>
                   <div data-selectable-text className="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
-                    支持通过查询参数覆盖：
-                    <code className="bg-gray-100 dark:bg-white/[0.06] px-1 py-0.5 rounded">?apiKey=</code>
+                    支持通过链接参数导入（需确认）：
+                    <code className="bg-gray-100 dark:bg-white/[0.06] px-1 py-0.5 rounded">#/?apiKey=</code>
                   </div>
                 </div>
 

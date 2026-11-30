@@ -31,6 +31,7 @@ vi.mock('./lib/db', () => {
   const generationProjects = new Map<string, GenerationProject>()
   const images = new Map<string, StoredImage>()
   const thumbnails = new Map<string, StoredImageThumbnail>()
+  let vocDraft: import('./lib/workspaceDrafts').VocWorkspaceDraft | null = null
   let imageSeq = 0
 
   return {
@@ -97,7 +98,15 @@ vi.mock('./lib/db', () => {
     },
     getImage: async (id: string) => images.get(id),
     getImageThumbnail: async (id: string) => thumbnails.get(id),
+    getStoredImageThumbnail: async (id: string) => thumbnails.get(id),
     getStoredFreshImageThumbnail: async (id: string) => thumbnails.get(id),
+    getVocDraft: async () => vocDraft,
+    putVocDraft: async (draft: import('./lib/workspaceDrafts').VocWorkspaceDraft) => {
+      vocDraft = draft
+    },
+    deleteVocDraft: async () => {
+      vocDraft = null
+    },
     getAllImageIds: async () => [...images.keys()],
     getAllImages: async () => [...images.values()],
     putImage: async (image: StoredImage) => {
@@ -379,6 +388,51 @@ describe('support prompt integration', () => {
 
     expect(merged.supportPromptOpen).toBe(false)
     expect(merged).not.toHaveProperty('supportPromptDismissed')
+  })
+
+  it('strips heavy VOC payload from getPersistedState while keeping productName', () => {
+    const persisted = getPersistedState({
+      ...useStore.getState(),
+      vocDraft: {
+        productName: 'Insulated Bottle',
+        csvText: 'rating,body\n5,Awesome bottle',
+        reviewsEnvelope: {
+          meta: { source: 'csv' },
+          reviews: [{ rating: 5, title: '', body: 'Awesome bottle' }],
+        },
+        archivedReport: 'Old report',
+        error: 'Old error',
+        updatedAt: 42,
+      },
+    })
+
+    expect(persisted.vocDraft).toEqual({
+      productName: 'Insulated Bottle',
+      csvText: '',
+      reviewsEnvelope: null,
+      archivedReport: '',
+      error: '',
+      updatedAt: 42,
+    })
+  })
+
+  it('does not throw when localStorage.setItem fails with QuotaExceededError', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      },
+      removeItem: () => {},
+    })
+    try {
+      expect(() => useStore.getState().setPrompt('still works in memory')).not.toThrow()
+      expect(useStore.getState().prompt).toBe('still works in memory')
+      expect(warnSpy).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      warnSpy.mockRestore()
+    }
   })
 })
 

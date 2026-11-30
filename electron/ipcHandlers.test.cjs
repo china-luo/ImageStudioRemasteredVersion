@@ -46,11 +46,28 @@ function createHandlers(directory, overrides = {}) {
 test('Electron fetch handler rejects a disallowed target before network access', async () => {
   let called = false
   const handlers = createHandlers(os.tmpdir(), { fetchImpl: async () => { called = true } })
-  await assert.rejects(
-    handlers.fetch({ sender: { getURL: () => 'file:///app/index.html' } }, { requestId: 'test', url: 'http://169.254.169.254/latest/meta-data' }),
-    /Forbidden/,
-  )
+  for (const url of [
+    'http://169.254.169.254/latest/meta-data',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:169.254.169.254]/latest',
+  ]) {
+    await assert.rejects(
+      handlers.fetch({ sender: { getURL: () => 'file:///app/index.html' } }, { requestId: 'test', url }),
+      /Forbidden/,
+    )
+  }
   assert.equal(called, false)
+})
+
+test('Electron fetch handler allows public fc/fd domains on GET', async () => {
+  const handlers = createHandlers(os.tmpdir(), {
+    fetchImpl: async () => new Response(new Uint8Array([9, 8]), { status: 200 }),
+  })
+  const result = await handlers.fetch(
+    { sender: { getURL: () => 'file:///app/index.html' } },
+    { requestId: 'fdic-get', url: 'https://fdic.gov/image.png', method: 'GET' },
+  )
+  assert.equal(result.status, 200)
 })
 
 test('Electron fetch no longer allowlists Shulex hosts or realtime task paths', async () => {
@@ -81,28 +98,31 @@ test('Electron fetch handler forwards approved image requests', async () => {
   })
   const result = await handlers.fetch(
     { sender: { getURL: () => 'file:///app/index.html' } },
-    { requestId: 'test', url: 'https://api.openai.com/v1/images/generations', method: 'POST', body: [123] },
+    { requestId: 'test', url: 'https://api.openai.com/v1/images/generations', method: 'POST', body: new Uint8Array([123]) },
   )
-  assert.deepEqual(result.body, [1, 2])
+  assert.equal(result.body instanceof Uint8Array, true)
+  assert.deepEqual([...result.body], [1, 2])
   assert.equal(result.status, 201)
   assert.equal(result.headers['x-test'], 'ok')
 })
 
 test('Electron fetch handler rejects a hostname that resolves to a private address', async () => {
   let called = false
-  const handlers = createHandlers(os.tmpdir(), {
-    lookupHost: async () => [{ address: '127.0.0.1', family: 4 }],
-    fetchImpl: async () => {
-      called = true
-    },
-  })
-  await assert.rejects(
-    handlers.fetch(
-      { sender: { getURL: () => 'file:///app/index.html' } },
-      { requestId: 'test', url: 'https://api.openai.com/v1/images/generations', method: 'POST' },
-    ),
-    /Forbidden private address/,
-  )
+  for (const address of ['127.0.0.1', '::ffff:7f00:1']) {
+    const handlers = createHandlers(os.tmpdir(), {
+      lookupHost: async () => [{ address, family: address.includes(':') ? 6 : 4 }],
+      fetchImpl: async () => {
+        called = true
+      },
+    })
+    await assert.rejects(
+      handlers.fetch(
+        { sender: { getURL: () => 'file:///app/index.html' } },
+        { requestId: 'test', url: 'https://api.openai.com/v1/images/generations', method: 'POST' },
+      ),
+      /Forbidden private address/,
+    )
+  }
   assert.equal(called, false)
 })
 
@@ -153,7 +173,7 @@ test('Electron cancellation aborts fetch and isolates identical IDs across sende
   assert.equal(signals[1].aborted, false)
   responses[0].resolve(new Response('late result'))
   responses[1].resolve(new Response('image'))
-  assert.deepEqual((await second).body, [...Buffer.from('image')])
+  assert.deepEqual([...(await second).body], [...Buffer.from('image')])
   assert.equal(handlers.cancelFetch(b, 'shared'), false)
   assertSenderClean(a.sender)
   assertSenderClean(b.sender)
@@ -258,7 +278,8 @@ test('Electron follows relative image redirects, retaining only safe headers acr
   const result = await handlers.fetch({ sender: sender() }, imageRequest('redirect', {
     headers: { Authorization: 'secret', Cookie: 'cookie', 'X-Api-Key': 'key', 'X-Custom-Secret': 'private', Referer: 'private', Accept: 'image/*', Range: 'bytes=0-' },
   }))
-  assert.deepEqual(result.body, [1, 2, 3])
+  assert.equal(result.body instanceof Uint8Array, true)
+  assert.deepEqual([...result.body], [1, 2, 3])
   assert.deepEqual(resolutions, ['images.example', 'images.example', 'cdn.example'])
   assert.equal(calls[1].url, 'https://images.example/next')
   assert.equal(calls[1].options.headers.authorization, 'secret')
@@ -277,7 +298,7 @@ for (const status of [301, 302, 303, 307, 308]) {
       },
     })
     const result = await handlers.fetch({ sender: sender() }, imageRequest('post', {
-      url: 'https://api.openai.com/v1/images/generations', method: 'POST', body: [1],
+      url: 'https://api.openai.com/v1/images/generations', method: 'POST', body: new Uint8Array([1]),
     }))
     assert.equal(result.status, status)
     assert.equal(calls, 1)

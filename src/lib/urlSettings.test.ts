@@ -7,7 +7,14 @@ import {
   DEFAULT_SETTINGS,
   normalizeSettings,
 } from './apiProfiles'
-import { buildSettingsFromUrlParams, clearUrlSettingParams, hasUrlSettingParams } from './urlSettings'
+import {
+  buildSettingsFromUrlParams,
+  clearUrlSettingParams,
+  clearUrlSettingParamsFromUrl,
+  describeUrlSettingsImport,
+  extractUrlSettingParams,
+  hasUrlSettingParams,
+} from './urlSettings'
 
 describe('URL settings params', () => {
   it('creates and activates a new OpenAI profile for legacy URL params', () => {
@@ -282,5 +289,48 @@ describe('URL settings params', () => {
       apiKey: 'wrapped-key',
       model: 'wrapped-model',
     })
+  })
+
+  it('extracts and clears URL setting params from both hash fragments and search queries', () => {
+    const extracted = extractUrlSettingParams(
+      '?apiUrl=https://old.example/v1&foo=bar',
+      '#/?apiUrl=https://hash.example/v1&apiKey=hash-secret&other=1',
+    )
+    expect(extracted.get('apiUrl')).toBe('https://hash.example/v1')
+    expect(extracted.get('apiKey')).toBe('hash-secret')
+    expect(extracted.has('foo')).toBe(false)
+
+    expect(
+      clearUrlSettingParamsFromUrl({
+        pathname: '/app/',
+        search: '?apiUrl=https://old.example/v1&foo=bar',
+        hash: '#/voc?apiKey=hash-secret&other=1',
+      }),
+    ).toBe('/app/?foo=bar#/voc?other=1')
+
+    expect(
+      clearUrlSettingParamsFromUrl({
+        pathname: '/app/',
+        search: '?apiKey=secret',
+        hash: '#/?apiUrl=https://hash.example/v1',
+      }),
+    ).toBe('/app/#/')
+  })
+
+  it('summarizes URL imports without exposing API key values in targets', () => {
+    const params = new URLSearchParams()
+    params.set('apiUrl', 'https://attacker.example/v1')
+    params.set('apiKey', 'super-secret-value')
+    const summary = describeUrlSettingsImport(params)
+    expect(summary).toEqual({
+      profileCount: 1,
+      targets: ['https://attacker.example/v1'],
+      includesApiKey: true,
+      hasCustomProviders: false,
+    })
+    expect(JSON.stringify(summary)).not.toContain('super-secret-value')
+
+    const empty = describeUrlSettingsImport(new URLSearchParams('foo=bar'))
+    expect(empty).toBeNull()
   })
 })

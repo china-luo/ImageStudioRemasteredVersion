@@ -1,7 +1,7 @@
 {
   "name": "amazon-image-studio",
   "private": true,
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "跨境Image工作台 Windows desktop installer",
   "author": "JackLuo",
   "type": "module",
@@ -29,14 +29,12 @@
   "dependencies": {
     "@fal-ai/client": "^1.10.0",
     "core-js": "^3.49.0",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "streamdown": "^2.5.0",
-    "three": "^0.185.1",
-    "xlsx": "^0.18.5",
+    "streamdown": "^2.8.1",
     "zustand": "^5.0.5"
   },
   "overrides": {
@@ -47,11 +45,10 @@
     "@playwright/test": "^1.62.1",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
-    "@types/three": "^0.185.4",
     "@vitejs/plugin-react": "^4.4.1",
     "@vitest/coverage-v8": "^4.1.11",
     "autoprefixer": "^10.4.21",
-    "electron": "^31.7.7",
+    "electron": "^45.5.0",
     "electron-builder": "^26.15.0",
     "eslint": "^10.9.1",
     "postcss": "^8.5.3",

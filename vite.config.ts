@@ -1,9 +1,12 @@
 import type { Plugin, ViteDevServer, PreviewServer } from 'vite'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { readFileSync } from 'fs'
+import { readFileSync, writeFileSync } from 'fs'
+import { createHash } from 'node:crypto'
+import dns from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
+import path from 'node:path'
 import {
   type DevProxyConfig,
   LOCAL_DYNAMIC_PROXY_TARGET,
@@ -11,7 +14,7 @@ import {
   normalizeDevProxyConfig,
   resolveDevProxyRequestTarget,
 } from './src/lib/devProxy'
-import { ALLOWED_HOSTS_HEADER, evaluateProxyRequest } from './src/lib/networkGuard'
+import { ALLOWED_HOSTS_HEADER, evaluateProxyRequest, isBlockedIpAddress } from './src/lib/networkGuard'
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'))
 process.env.VITE_APP_VERSION = process.env.VITE_APP_VERSION || pkg.version
@@ -98,7 +101,12 @@ function readExtraAllowedHosts(req: http.IncomingMessage, configured: string[] =
   return [...configured, ...fromHeader.map((item) => item.trim()).filter(Boolean)]
 }
 
-export function dynamicApiProxyPlugin(proxyConfig: DevProxyConfig): Plugin {
+export interface DynamicApiProxyOptions {
+  lookupHost?: (hostname: string) => Promise<Array<{ address: string; family: number }>>
+}
+
+export function dynamicApiProxyPlugin(proxyConfig: DevProxyConfig, options: DynamicApiProxyOptions = {}): Plugin {
+  const lookupHost = options.lookupHost ?? ((hostname) => dns.promises.lookup(hostname, { all: true }))
   const configureServer = (viteServer: ViteDevServer | PreviewServer) => {
     viteServer.middlewares.use((req, res, next) => {
       if (req.url?.split('?')[0] === LOCAL_PROXY_CONFIG_PATH) {
@@ -141,40 +149,105 @@ export function dynamicApiProxyPlugin(proxyConfig: DevProxyConfig): Plugin {
         return
       }
 
-      const headers = { ...req.headers }
-      if (proxyConfig.changeOrigin) headers.host = target.url.host
+      req.pause()
+      void lookupHost(target.url.hostname).then(
+        (resolved) => {
+          const addresses = Array.isArray(resolved) ? resolved : [resolved]
+          if (!addresses.length || addresses.some((item) => !item?.address || isBlockedIpAddress(item.address))) {
+            writeProxyError(res, 403, 'Forbidden private address')
+            return
+          }
+          if (req.destroyed || res.writableEnded) return
 
-      const transport = target.url.protocol === 'https:' ? https : http
-      const proxyRequest = transport.request(
-        target.url,
-        {
-          method: req.method,
-          headers,
-          ...(target.url.protocol === 'https:' ? { rejectUnauthorized: proxyConfig.secure } : {}),
+          const pinned = addresses[0]
+          const headers = { ...req.headers }
+          if (proxyConfig.changeOrigin) headers.host = target.url.host
+
+          const transport = target.url.protocol === 'https:' ? https : http
+          const pinnedLookup = (
+            _hostname: string,
+            opts: unknown,
+            cb?: (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void,
+          ) => {
+            if (typeof opts === 'function') {
+              ;(opts as (err: null, address: string, family: number) => void)(null, pinned.address, pinned.family)
+              return
+            }
+            if (opts && typeof opts === 'object' && 'all' in opts && (opts as { all?: boolean }).all) {
+              cb?.(null, [{ address: pinned.address, family: pinned.family }])
+              return
+            }
+            cb?.(null, pinned.address, pinned.family)
+          }
+          const proxyRequest = transport.request(
+            target.url,
+            {
+              method: req.method,
+              headers,
+              lookup: pinnedLookup as never,
+              ...(target.url.protocol === 'https:'
+                ? { rejectUnauthorized: proxyConfig.secure, servername: target.url.hostname }
+                : {}),
+            },
+            (proxyResponse) => {
+              res.writeHead(proxyResponse.statusCode ?? 502, proxyResponse.headers)
+              proxyResponse.pipe(res)
+            },
+          )
+
+          proxyRequest.on('error', (error) => {
+            if (res.headersSent) {
+              res.destroy(error)
+              return
+            }
+            res.statusCode = 502
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(JSON.stringify({ error: { message: `API proxy request failed: ${error.message}` } }))
+          })
+          req.on('aborted', () => proxyRequest.destroy())
+          req.resume()
+          req.pipe(proxyRequest)
         },
-        (proxyResponse) => {
-          res.writeHead(proxyResponse.statusCode ?? 502, proxyResponse.headers)
-          proxyResponse.pipe(res)
+        (error: unknown) => {
+          if (res.headersSent || res.writableEnded) return
+          const message = error instanceof Error ? error.message : String(error)
+          writeProxyError(res, 502, `API proxy DNS lookup failed: ${message}`)
         },
       )
-
-      proxyRequest.on('error', (error) => {
-        if (res.headersSent) {
-          res.destroy(error)
-          return
-        }
-        res.statusCode = 502
-        res.setHeader('Content-Type', 'application/json; charset=utf-8')
-        res.end(JSON.stringify({ error: { message: `API proxy request failed: ${error.message}` } }))
-      })
-      req.on('aborted', () => proxyRequest.destroy())
-      req.pipe(proxyRequest)
     })
   }
   return {
     name: 'amazon-image-studio-dynamic-api-proxy',
     configureServer,
     configurePreviewServer: configureServer,
+  }
+}
+
+function serviceWorkerVersionPlugin(version: string): Plugin {
+  return {
+    name: 'amazon-image-studio-sw-version',
+    apply: 'build',
+    writeBundle(outputOptions, bundle) {
+      const outDir = outputOptions.dir || 'dist'
+      const swPath = path.join(outDir, 'sw.js')
+      let swContent: string
+      try {
+        swContent = readFileSync(swPath, 'utf-8')
+      } catch {
+        return
+      }
+      const keys = Object.keys(bundle)
+        .filter((key) => key !== 'sw.js')
+        .sort()
+      const hash = createHash('sha256').update(keys.join('\n')).digest('hex').slice(0, 8)
+      const updated = swContent.replace(
+        /const CACHE_NAME = ['"]amazon-image-studio-[^'"]+['"]/,
+        `const CACHE_NAME = 'amazon-image-studio-v${version}-${hash}'`,
+      )
+      if (updated !== swContent) {
+        writeFileSync(swPath, updated, 'utf-8')
+      }
+    },
   }
 }
 
@@ -185,6 +258,7 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [
       react(),
+      serviceWorkerVersionPlugin(pkg.version),
       ...(command === 'serve' ? [localShutdownPlugin()] : []),
       ...(devProxyConfig?.enabled ? [dynamicApiProxyPlugin(devProxyConfig)] : []),
     ],
@@ -198,12 +272,19 @@ export default defineConfig(({ command, mode }) => {
       host: true,
     },
     build: {
-      chunkSizeWarningLimit: 700,
+      chunkSizeWarningLimit: 500,
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (id.includes('node_modules/xlsx') || id.includes('node_modules\\xlsx')) return 'xlsx'
-            if (id.includes('node_modules/three') || id.includes('node_modules\\three')) return 'three'
+            const normalized = id.replace(/\\/g, '/')
+            if (
+              normalized.includes('/node_modules/react/') ||
+              normalized.includes('/node_modules/react-dom/') ||
+              normalized.includes('/node_modules/scheduler/') ||
+              normalized.includes('/node_modules/zustand/')
+            ) {
+              return 'react-vendor'
+            }
           },
         },
       },

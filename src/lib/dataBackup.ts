@@ -1,4 +1,4 @@
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
+import { Zip, ZipDeflate, ZipPassThrough, unzipSync, strToU8, strFromU8 } from 'fflate'
 import { DEFAULT_PARAMS, type ExportData } from '../types'
 import { DEFAULT_SETTINGS, mergeImportedSettings, normalizeSettings } from './apiProfiles'
 import {
@@ -14,8 +14,9 @@ import { stripSecretsFromSettings } from './secretStore'
 import { collectAmazonPlannerSessionImageIds } from './workspaceDrafts'
 import {
   getAllAmazonPlannerSessions,
-  getAllImages,
+  getAllImageIds,
   getAllTasks,
+  getImage,
   getImageThumbnail,
   getAllGenerationProjects,
   clearTaskData,
@@ -146,7 +147,7 @@ export async function exportData(options: ExportOptions = { exportConfig: true, 
     const tasks = options.exportTasks ? await getAllTasks() : []
     const amazonPlannerSessions = options.exportTasks ? await getAllAmazonPlannerSessions() : []
     const generationProjects = options.exportTasks ? await getAllGenerationProjects() : []
-    const images = options.exportTasks ? await getAllImages() : []
+    const imageIds = options.exportTasks ? await getAllImageIds() : []
     const { settings, agentConversations } = useStore.getState()
     const exportedAt = Date.now()
     const imageCreatedAtFallback = new Map<string, number>()
@@ -176,13 +177,32 @@ export async function exportData(options: ExportOptions = { exportConfig: true, 
 
     const imageFiles: ExportData['imageFiles'] = {}
     const thumbnailFiles: NonNullable<ExportData['thumbnailFiles']> = {}
-    const zipFiles: Record<string, Uint8Array | [Uint8Array, { mtime: Date }]> = {}
+    const zipChunks: Uint8Array[] = []
+    let zipError: Error | null = null
+    const zip = new Zip((err, chunk) => {
+      if (err) {
+        zipError = err
+        return
+      }
+      if (chunk.length > 0) zipChunks.push(chunk)
+    })
+
+    const pushStoredFile = (path: string, bytes: Uint8Array, mtime: Date) => {
+      const entry = new ZipPassThrough(path)
+      entry.mtime = mtime
+      zip.add(entry)
+      entry.push(bytes, true)
+      if (zipError) throw zipError
+    }
 
     if (options.exportTasks) {
-      for (const img of images) {
+      for (const id of imageIds) {
+        const img = await getImage(id)
+        if (!img) continue
         const { ext, bytes } = dataUrlToBytes(img.dataUrl)
         const path = `images/${img.id}.${ext}`
         const createdAt = img.createdAt ?? imageCreatedAtFallback.get(img.id) ?? exportedAt
+        const mtime = new Date(createdAt)
         imageFiles[img.id] = {
           path,
           createdAt,
@@ -190,7 +210,7 @@ export async function exportData(options: ExportOptions = { exportConfig: true, 
           width: img.width,
           height: img.height,
         }
-        zipFiles[path] = [bytes, { mtime: new Date(createdAt) }]
+        pushStoredFile(path, bytes, mtime)
 
         const thumbnail = await getImageThumbnail(img.id)
         if (thumbnail?.thumbnailDataUrl) {
@@ -204,7 +224,7 @@ export async function exportData(options: ExportOptions = { exportConfig: true, 
             height: thumbnail.height,
             thumbnailVersion: thumbnail.thumbnailVersion,
           }
-          zipFiles[thumbnailPath] = [thumbnailBytes, { mtime: new Date(createdAt) }]
+          pushStoredFile(thumbnailPath, thumbnailBytes, mtime)
           cacheThumbnail(img.id, {
             dataUrl: thumbnail.thumbnailDataUrl,
             width: thumbnail.width,
@@ -230,16 +250,20 @@ export async function exportData(options: ExportOptions = { exportConfig: true, 
       manifest.thumbnailFiles = thumbnailFiles
     }
 
-    zipFiles['manifest.json'] = [strToU8(JSON.stringify(manifest, null, 2)), { mtime: new Date(exportedAt) }]
+    const manifestEntry = new ZipDeflate('manifest.json', { level: 6 })
+    manifestEntry.mtime = new Date(exportedAt)
+    zip.add(manifestEntry)
+    manifestEntry.push(strToU8(JSON.stringify(manifest, null, 2)), true)
+    zip.end()
+    if (zipError) throw zipError
 
-    const zipped = zipSync(zipFiles, { level: 6 })
-    const blob = new Blob([zipped.buffer as ArrayBuffer], { type: 'application/zip' })
+    const blob = new Blob(zipChunks as BlobPart[], { type: 'application/zip' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
     a.download = `amazon-image-studio-backup_${formatExportFileTime(new Date(exportedAt))}.zip`
     a.click()
-    URL.revokeObjectURL(url)
+    globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000)
     useStore.getState().showToast('数据已导出', 'success')
   } catch (e) {
     useStore.getState().showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error')

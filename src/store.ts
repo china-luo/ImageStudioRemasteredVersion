@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import type {
   AgentConversation,
   AgentMessage,
@@ -64,6 +64,9 @@ import {
   putImage,
   deleteImage,
   storeImage,
+  getVocDraft,
+  putVocDraft,
+  deleteVocDraft,
   refreshTaskDataEpoch,
   subscribeTaskDataReset,
 } from './lib/db'
@@ -86,6 +89,7 @@ import {
   normalizeSopDraft,
   normalizeVocDraft,
   persistableSopDraft,
+  persistableVocDraft,
   type SopWorkspaceDraft,
   type VocWorkspaceDraft,
 } from './lib/workspaceDrafts'
@@ -463,7 +467,7 @@ export function getPersistedState(state: AppState) {
         : null,
     seedreamEditorDraft: state.seedreamEditorDraft,
     sopDraft: persistableSopDraft(state.sopDraft),
-    vocDraft: state.vocDraft,
+    vocDraft: persistableVocDraft(state.vocDraft),
     agentConversations: state.agentConversations,
     activeAgentConversationId: state.activeAgentConversationId,
     agentInputDrafts: getPersistableAgentInputDrafts(state),
@@ -901,6 +905,55 @@ function getPersistableAgentInputDrafts(state: AppState) {
   return persistable
 }
 
+function createSafeLocalStorage(): StateStorage {
+  let lastQuotaToastAt = 0
+  return {
+    getItem(name) {
+      try {
+        return globalThis.localStorage?.getItem(name) ?? null
+      } catch {
+        return null
+      }
+    },
+    setItem(name, value) {
+      try {
+        globalThis.localStorage?.setItem(name, value)
+      } catch (error) {
+        console.warn('持久化状态写入 localStorage 失败:', error)
+        const now = Date.now()
+        if (now - lastQuotaToastAt >= 30_000) {
+          lastQuotaToastAt = now
+          queueMicrotask(() => {
+            try {
+              useStore
+                .getState?.()
+                ?.showToast('本地草稿存储空间不足，部分界面草稿未能保存，建议清理无用数据或导出备份。', 'error')
+            } catch {
+              // Store may still be initializing.
+            }
+          })
+        }
+      }
+    },
+    removeItem(name) {
+      try {
+        globalThis.localStorage?.removeItem(name)
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+    },
+  }
+}
+
+let vocDraftWriteGeneration = 0
+let vocDraftWriteQueue: Promise<void> = Promise.resolve()
+
+function scheduleVocDraftPersistence(action: () => Promise<void>) {
+  vocDraftWriteQueue = vocDraftWriteQueue.then(action).catch((error) => {
+    console.warn('VOC 草稿持久化失败:', error)
+  })
+}
+
 export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
@@ -1095,8 +1148,25 @@ export const useStore = create<AppState>()(
           sopDraftRevision: state.sopDraftRevision + 1,
         })),
       vocDraft: { ...DEFAULT_VOC_DRAFT },
-      setVocDraft: (patch) => set((state) => ({ vocDraft: { ...state.vocDraft, ...patch, updatedAt: Date.now() } })),
-      resetVocDraft: () => set({ vocDraft: { ...DEFAULT_VOC_DRAFT, updatedAt: Date.now() } }),
+      setVocDraft: (patch) => {
+        const nextDraft: VocWorkspaceDraft = {
+          ...get().vocDraft,
+          ...patch,
+          updatedAt: Date.now(),
+        }
+        ++vocDraftWriteGeneration
+        set({ vocDraft: nextDraft })
+        scheduleVocDraftPersistence(() => putVocDraft(nextDraft))
+      },
+      resetVocDraft: () => {
+        const nextDraft: VocWorkspaceDraft = {
+          ...DEFAULT_VOC_DRAFT,
+          updatedAt: Date.now(),
+        }
+        ++vocDraftWriteGeneration
+        set({ vocDraft: nextDraft })
+        scheduleVocDraftPersistence(() => deleteVocDraft())
+      },
 
       // Params
       params: { ...DEFAULT_PARAMS },
@@ -1293,6 +1363,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'amazon-image-studio',
+      storage: createJSONStorage(() => createSafeLocalStorage()),
       partialize: getPersistedState,
       merge: mergePersistedState,
       onRehydrateStorage: () => {
@@ -1749,6 +1820,23 @@ async function restoreStoreAtStartup(deferTaskRecovery: boolean) {
         }),
       },
     }))
+  }
+
+  if (typeof indexedDB !== 'undefined') {
+    const vocGeneration = vocDraftWriteGeneration
+    const storedVoc = await getVocDraft().catch(() => null)
+    if (!isCurrent()) return
+    if (vocGeneration === vocDraftWriteGeneration) {
+      const currentVoc = useStore.getState().vocDraft
+      const hasLegacyHeavyData = Boolean(currentVoc.reviewsEnvelope || currentVoc.csvText || currentVoc.archivedReport)
+      if (hasLegacyHeavyData && (!storedVoc || currentVoc.updatedAt > storedVoc.updatedAt)) {
+        scheduleVocDraftPersistence(() => putVocDraft(currentVoc))
+        // Re-trigger persist so heavy VOC payload is stripped from localStorage immediately.
+        useStore.setState({ vocDraft: { ...currentVoc } })
+      } else if (storedVoc) {
+        useStore.setState({ vocDraft: normalizeVocDraft(storedVoc) })
+      }
+    }
   }
 
   if (deferTaskRecovery) {

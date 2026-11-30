@@ -3,7 +3,12 @@ import { installDesktopFetch, setExtraAllowedHostsProvider } from './desktopFetc
 
 type Desktop = NonNullable<Window['imageStudioDesktop']>
 type DesktopResult = Awaited<ReturnType<NonNullable<Desktop['fetch']>>>
-const result: DesktopResult = { status: 200, statusText: 'OK', headers: { 'content-type': 'image/png' }, body: [1, 2] }
+const result: DesktopResult = {
+  status: 200,
+  statusText: 'OK',
+  headers: { 'content-type': 'image/png' },
+  body: new Uint8Array([1, 2]),
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -155,19 +160,32 @@ describe('desktop fetch cancellation bridge', () => {
     first.resolve(result)
   })
 
-  it('forwards POST bytes and allowed hosts and supports a null-body response', async () => {
+  it('forwards POST bytes as Uint8Array and allowed hosts and supports a null-body response', async () => {
     const fetch = vi.fn<NonNullable<Desktop['fetch']>>(async () => ({
       ...result,
       status: 204,
       statusText: 'No Content',
-      body: [],
+      body: new Uint8Array(0),
     }))
     setup(fetch)
     setExtraAllowedHostsProvider(() => ['custom.example'])
     const response = await window.fetch('https://custom.example/v1/images/generations', { method: 'POST', body: 'ok' })
-    expect(fetch.mock.calls[0][0]).toMatchObject({ method: 'POST', body: [111, 107], allowedHosts: ['custom.example'] })
+    const sentPayload = fetch.mock.calls[0][0]
+    expect(sentPayload).toMatchObject({ method: 'POST', allowedHosts: ['custom.example'] })
+    expect(sentPayload.body).toBeInstanceOf(Uint8Array)
+    expect(Array.from(sentPayload.body ?? [])).toEqual([111, 107])
     expect(response.status).toBe(204)
     expect(response.body).toBeNull()
+  })
+
+  it('still accepts legacy number[] response bodies', async () => {
+    const fetch = vi.fn<NonNullable<Desktop['fetch']>>(async () => ({
+      ...result,
+      body: [7, 8, 9],
+    }))
+    setup(fetch)
+    const response = await window.fetch('https://images.example/legacy')
+    expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([7, 8, 9])
   })
 
   it('leaves same-origin and blob requests on native fetch with their signal', async () => {

@@ -2,19 +2,20 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { initSettingsSecrets, initStore, resumeWorkspaceStartupTasks } from './store'
 import { useStore } from './store'
 import { parseAppRoute, routeFromAppState, serializeAppRoute, type AppFeatureView, type AppRoute } from './lib/appRoute'
-import { buildSettingsFromUrlParams, clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
+import {
+  buildSettingsFromUrlParams,
+  clearUrlSettingParamsFromUrl,
+  describeUrlSettingsImport,
+  extractUrlSettingParams,
+  hasUrlSettingParams,
+} from './lib/urlSettings'
 import { useDockerApiUrlMigrationNotice } from './hooks/useDockerApiUrlMigrationNotice'
 import Header from './components/Header'
-import CommandPalette from './components/CommandPalette'
 import SearchBar from './components/SearchBar'
 import TaskGrid from './components/TaskGrid'
-import DetailModal from './components/DetailModal'
-import Lightbox from './components/Lightbox'
 import ConfirmDialog from './components/ConfirmDialog'
 import Toast from './components/Toast'
-import MaskEditorModal from './components/MaskEditorModal'
 import ImageContextMenu from './components/ImageContextMenu'
-import SupportPromptModal from './components/SupportPromptModal'
 import ErrorBoundary from './components/ErrorBoundary'
 import { useGlobalClickSuppression } from './lib/clickSuppression'
 import './workbench.css'
@@ -25,6 +26,11 @@ const VocAmazonReviewsWorkspace = lazy(() => import('./components/VocAmazonRevie
 const ImageEditorPage = lazy(() => import('./components/ImageEditorPage'))
 const SyntheticPerformerTaggerPage = lazy(() => import('./components/SyntheticPerformerTaggerPage'))
 const SettingsModal = lazy(() => import('./components/SettingsModal'))
+const DetailModal = lazy(() => import('./components/DetailModal'))
+const Lightbox = lazy(() => import('./components/Lightbox'))
+const MaskEditorModal = lazy(() => import('./components/MaskEditorModal'))
+const CommandPalette = lazy(() => import('./components/CommandPalette'))
+const SupportPromptModal = lazy(() => import('./components/SupportPromptModal'))
 
 function applyAppRoute(route: AppRoute, setFeatureView: (view: AppFeatureView) => void) {
   if (route.view === 'editor' || route.view === 'tagger') {
@@ -49,6 +55,10 @@ export default function App() {
   const appMode = useStore((s) => s.appMode)
   const showSettings = useStore((s) => s.showSettings)
   const setShowSettings = useStore((s) => s.setShowSettings)
+  const detailTaskId = useStore((s) => s.detailTaskId)
+  const lightboxImageId = useStore((s) => s.lightboxImageId)
+  const maskEditorImageId = useStore((s) => s.maskEditorImageId)
+  const supportPromptOpen = useStore((s) => s.supportPromptOpen)
   const [featureView, setFeatureView] = useState<AppFeatureView>(() => {
     const route = parseAppRoute(window.location.hash)
     if (route.view === 'home') useStore.setState({ appMode: route.mode })
@@ -63,24 +73,37 @@ export default function App() {
   useGlobalClickSuppression()
 
   useEffect(() => {
-    const searchParams = new URLSearchParams(window.location.search)
-    const hasUrlSettings = hasUrlSettingParams(searchParams)
-    const urlSettingsParams = new URLSearchParams(searchParams)
+    const urlSettingsParams = extractUrlSettingParams(window.location.search, window.location.hash)
+    const hasUrlSettings = hasUrlSettingParams(urlSettingsParams)
 
     if (hasUrlSettings) {
-      clearUrlSettingParams(searchParams)
-
-      const nextSearch = searchParams.toString()
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
-      window.history.replaceState(null, '', nextUrl)
+      window.history.replaceState(null, '', clearUrlSettingParamsFromUrl(window.location))
     }
 
     void initSettingsSecrets()
       .then(() => {
-        // Apply URL overrides only after saved keys are present, so imports retain
-        // unrelated credentials and explicitly supplied URL keys take precedence.
-        if (hasUrlSettings) {
-          setSettings(buildSettingsFromUrlParams(useStore.getState().settings, urlSettingsParams))
+        const importSummary = hasUrlSettings ? describeUrlSettingsImport(urlSettingsParams) : null
+        if (importSummary) {
+          const targetList = importSummary.targets.map((target) => `\`${target}\``).join('、') || '默认地址'
+          const details = [
+            `链接中包含 ${importSummary.profileCount} 个 API 配置，目标地址：${targetList}`,
+            importSummary.includesApiKey ? '包含 API Key' : '不包含 API Key',
+            importSummary.hasCustomProviders ? '包含自定义服务商定义' : '',
+          ]
+            .filter(Boolean)
+            .join('；')
+          useStore.getState().setConfirmDialog({
+            title: '确认导入链接中的 API 配置',
+            icon: 'info',
+            tone: 'warning',
+            confirmText: '确认导入',
+            cancelText: '忽略',
+            message: `${details}。\n\n导入后将立即切换当前生效的 API 地址，后续提示词和图片都会发送到上述地址。请仅在信任链接来源时确认。`,
+            action: () => {
+              setSettings(buildSettingsFromUrlParams(useStore.getState().settings, urlSettingsParams))
+              useStore.getState().showToast('已导入链接中的 API 配置', 'success')
+            },
+          })
         }
         return initStore({ deferTaskRecovery: true })
       })
@@ -154,12 +177,16 @@ export default function App() {
         helpOpen={helpOpen}
         onHelpOpenChange={setHelpOpen}
       />
-      <CommandPalette
-        open={commandOpen}
-        onClose={() => setCommandOpen(false)}
-        onNavigate={navigateFeature}
-        onOpenHelp={() => setHelpOpen(true)}
-      />
+      {commandOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandOpen}
+            onClose={() => setCommandOpen(false)}
+            onNavigate={navigateFeature}
+            onOpenHelp={() => setHelpOpen(true)}
+          />
+        </Suspense>
+      )}
       <main data-home-main data-drag-select-surface className="studio-main pb-12">
         <div className="studio-content safe-area-x mx-auto">
           <Suspense fallback={<PageLoadingSkeleton />}>
@@ -199,8 +226,16 @@ export default function App() {
           </Suspense>
         </div>
       </main>
-      <DetailModal />
-      <Lightbox />
+      {detailTaskId && (
+        <Suspense fallback={null}>
+          <DetailModal />
+        </Suspense>
+      )}
+      {lightboxImageId && (
+        <Suspense fallback={null}>
+          <Lightbox />
+        </Suspense>
+      )}
       <ErrorBoundary
         resetKey={showSettings}
         fallback={(error, reset) => (
@@ -235,9 +270,17 @@ export default function App() {
       </ErrorBoundary>
       <ConfirmDialog />
       <Toast />
-      <MaskEditorModal />
+      {maskEditorImageId && (
+        <Suspense fallback={null}>
+          <MaskEditorModal />
+        </Suspense>
+      )}
       <ImageContextMenu />
-      <SupportPromptModal />
+      {supportPromptOpen && (
+        <Suspense fallback={null}>
+          <SupportPromptModal />
+        </Suspense>
+      )}
     </div>
   )
 }
