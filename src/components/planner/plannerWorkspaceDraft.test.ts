@@ -74,4 +74,14 @@ describe('planner workspace recovery', () => {
     savePlannerWorkspaceDraft(createEmptyPlannerWorkspace())
     expect(readPlannerWorkspaceDraft().listingText).toBe('')
   })
+
+  it('round-trips optional referenceLabels and slotReferenceImageIds while accepting legacy drafts', () => {
+    const draft = {
+      ...createEmptyPlannerWorkspace(),
+      referenceLabels: { 'img-1': '主机正面', 'img-2': '收纳包' },
+      slotReferenceImageIds: { 'listing:0:MAIN': ['img-1'] },
+    }
+    savePlannerWorkspaceDraft(draft)
+    expect(readPlannerWorkspaceDraft()).toEqual(draft)
+  })
 })

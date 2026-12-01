@@ -190,4 +190,28 @@ describe('Amazon planner API lifecycle', () => {
       }),
     ).rejects.toThrow('AI 策划结果缺少风格候选方案')
   })
+
+  it('forwards uploaded referenceImageLabels into planner input text', async () => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(createPlannerPayload()) } }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const profile = createDefaultOpenAIProfile({ apiMode: 'chat', apiKey: 'test', timeout: 5 })
+
+    await callAmazonPlannerApi({
+      listingText: 'Travel mug listing',
+      baseDraft: DEFAULT_AMAZON_PROMPT_DRAFT,
+      profile,
+      referenceImageDataUrls: ['data:image/png;base64,AA==', 'data:image/png;base64,BB=='],
+      referenceImageLabels: ['主杯体', '吸管配件'],
+    })
+
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    const userText = sentBody.messages[1].content[0].text as string
+    expect(userText).toContain('Uploaded reference image labels: Image 1 = 主杯体; Image 2 = 吸管配件.')
+  })
 })

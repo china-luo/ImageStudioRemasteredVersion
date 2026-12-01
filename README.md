@@ -37,6 +37,12 @@
 
 ![跨境Image工作台：图片制作界面](./docs/images/workbench-overview.png)
 
+## v2.0.7 更新亮点
+
+- **参考图可控编排与增量补图**：支持参考图拖拽/微调排序、自定义标签命名（自动注入 AI 策划与生图提示词）及单图片位参考图筛选；新增「同步新增参考图」，重策划默认保留已生成风格板。
+- **自定义风格板与持久化**：支持上传本地风格图作为自定义风格板，AI 重生成风格候选时自动保留并随项目保存。
+- **主图白底体检与平台规范导出**：结果区新增分辨率与主图（Amazon `MAIN` / TikTok `TTM01`）纯白底检测及「一键白底提纯」；支持一键导出含原图与 Amazon Listing / A+（精准尺寸与 `≤ 2MB` JPG）/ TikTok Shop 规范图的交付包。
+
 ## v2.0.6 更新亮点
 
 - **商品图策划与校验更稳**：TikTok `TTM01` 纯白底主图与 Amazon `MAIN` 对齐（不绑定风格板），修复 3:4 竖图规格检查误报；AI 策划增强 JSON 提取、槽位去重与风格候选校验。
@@ -130,7 +136,7 @@
 
 从 [GitHub Releases](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/latest) 下载最新 x64 安装包。桌面版通过 Electron 主进程使用受控网络通道，更适合日常生产、跨域受限接口和本地文件交付。
 
-本次版本：[**v2.0.6**](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/tag/v2.0.6)
+本次版本：[**v2.0.7**](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/tag/v2.0.7)
 
 ### 静态部署
 

@@ -21,6 +21,13 @@ export const STYLE_PREVIEW_WIDTH = 420
 export const STYLE_PREVIEW_HEIGHT = 500
 export const STYLE_PREVIEW_OFFSET = 16
 export const PLANNER_HISTORY_LIMIT = 30
+export const CUSTOM_STYLE_CANDIDATE_INDEX = -1
+export const CUSTOM_STYLE_CANDIDATE = {
+  label: '自定义上传风格',
+  description: '由用户上传的自有视觉风格参考图（仅提取色板、光影与版式氛围，不复制其中文字或无关商品）。',
+  prompt: '',
+  negativePrompt: '',
+} as const
 
 export type APlusModuleSpecsByType = Partial<Record<APlusContentType, AmazonAPlusModuleSpec[]>>
 export type ComplianceStatus = 'ready' | 'warning' | 'missing'
@@ -149,6 +156,8 @@ export interface PlannerSessionSnapshotInput {
   aPlusModuleSpecsByType: APlusModuleSpecsByType
   resolution: AmazonPlannerSession['resolution']
   referenceImageIds: string[]
+  referenceLabels?: Record<string, string>
+  slotReferenceImageIds?: Record<string, string[]>
   seriesStyleGuides: AmazonPlannerSession['seriesStyleGuides']
   styleCandidates: AmazonPlannerSession['styleCandidates']
   styleImages: StyleImageState[]
@@ -169,6 +178,9 @@ export function createPlannerSessionSnapshot(
   const existing = !overrides.id && input.currentPlannerSessionId ? (input.existingSession ?? null) : null
   const snapshotDraft = overrides.draft ? fromSessionDraft(overrides.draft) : input.draft
   const snapshotListingText = overrides.listingText ?? input.listingText
+  const resolvedReferenceLabels = overrides.referenceLabels ?? input.referenceLabels ?? existing?.referenceLabels
+  const resolvedSlotReferenceImageIds =
+    overrides.slotReferenceImageIds ?? input.slotReferenceImageIds ?? existing?.slotReferenceImageIds
   return {
     id: overrides.id ?? input.currentPlannerSessionId ?? createPlannerSessionId(),
     title: overrides.title ?? getPlannerSessionTitle(snapshotDraft, snapshotListingText),
@@ -183,6 +195,12 @@ export function createPlannerSessionSnapshot(
     resolution: overrides.resolution ?? input.resolution,
     listingText: snapshotListingText,
     referenceImageIds: overrides.referenceImageIds ?? input.referenceImageIds,
+    ...(resolvedReferenceLabels && Object.keys(resolvedReferenceLabels).length
+      ? { referenceLabels: resolvedReferenceLabels }
+      : {}),
+    ...(resolvedSlotReferenceImageIds && Object.keys(resolvedSlotReferenceImageIds).length
+      ? { slotReferenceImageIds: resolvedSlotReferenceImageIds }
+      : {}),
     draft: overrides.draft ?? toSessionDraft(input.draft),
     seriesStyleGuides: overrides.seriesStyleGuides ?? input.seriesStyleGuides,
     styleCandidates: overrides.styleCandidates ?? input.styleCandidates,

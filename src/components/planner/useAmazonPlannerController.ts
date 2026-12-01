@@ -33,6 +33,7 @@ export async function requestAmazonPlannerPlan(options: {
   baseDraft: AmazonPromptDraft
   profile: ApiProfile
   referenceImageDataUrls: string[]
+  referenceImageLabels?: string[]
   mode: AmazonPlannerMode
   platform: CommercePlannerPlatform
   marketplaceId: AmazonMarketplaceId
@@ -176,6 +177,8 @@ export type PlannerControllerSnapshot = {
   aPlusModuleSpecsByType: APlusModuleSpecsByType
   resolution: '2k' | '4k'
   referenceImageIds: string[]
+  referenceLabels?: Record<string, string>
+  slotReferenceImageIds?: Record<string, string[]>
   seriesStyleGuides: { listing: string; aplus: string; tiktokMain: string; tiktokDetail: string }
   styleCandidates: AmazonStyleCandidate[]
   styleImages: StyleImageState[]

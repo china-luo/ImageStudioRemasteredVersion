@@ -46,6 +46,29 @@ export function plannerUsesStyleReference(platform: CommercePlannerPlatform, mod
   return !isCommerceMainSlot(platform, slot)
 }
 
+export function formatProductReferenceLabelsGuide(
+  inputImages: readonly Pick<InputImage, 'id'>[],
+  referenceLabels?: Record<string, string>,
+): string {
+  if (!referenceLabels || !inputImages.length) return ''
+  const lines = inputImages.flatMap((image, index) => {
+    const label = referenceLabels[image.id]?.trim()
+    return label ? [`- Input image ${index + 1}: ${label}`] : []
+  })
+  if (!lines.length) return ''
+  return ['Product reference labels (match each uploaded reference accurately):', ...lines].join('\n')
+}
+
+export function resolveSlotInputImages<T extends Pick<InputImage, 'id'>>(
+  inputImages: readonly T[],
+  selectedIds?: readonly string[] | null,
+): T[] {
+  if (!selectedIds) return [...inputImages]
+  const allowed = new Set(selectedIds)
+  const filtered = inputImages.filter((image) => allowed.has(image.id))
+  return filtered.length ? filtered : [...inputImages]
+}
+
 // Old workspaces saved the complete generated prompt. Keep the authored sections,
 // but discard the legacy automatically generated blocks before reapplying live rules.
 export function getPlannerCreativeOverride(text?: string) {
@@ -72,6 +95,7 @@ export function buildPlannerImageRequest(options: {
   seriesStyleGuide: string
   styleImageId?: string | null
   inputImages: readonly Pick<InputImage, 'id'>[]
+  referenceLabels?: Record<string, string>
 }) {
   const { plan, platform, mode } = options
   const needsStyle = plannerUsesStyleReference(platform, mode, plan.slot)
@@ -92,6 +116,9 @@ export function buildPlannerImageRequest(options: {
           .slice(negativeMarker)
           .replace(/^\s*Negative prompt:\s*/i, '')
           .trim()
+  const labelsGuide = formatProductReferenceLabelsGuide(options.inputImages, options.referenceLabels)
+  const rawPrompt = creativePrompt || plan.prompt
+  const promptWithLabels = labelsGuide ? `${labelsGuide}\n\n${rawPrompt.trim()}` : rawPrompt
   const builder =
     mode === 'aplus'
       ? buildAmazonAPlusPlanPrompt
@@ -100,7 +127,7 @@ export function buildPlannerImageRequest(options: {
         : buildAmazonPlanPrompt
   const prompt = builder({
     ...plan,
-    prompt: creativePrompt || plan.prompt,
+    prompt: promptWithLabels,
     negativePrompt: editedNegative ?? plan.negativePrompt,
     seriesStyleGuide: platform === 'tiktok' && plan.slot === 'TTM01' ? null : options.seriesStyleGuide,
     marketplaceId: options.marketplaceId,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amazon-image-studio-v2.0.6'
+const CACHE_NAME = 'amazon-image-studio-v2.0.7'
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './pwa-icon.png']
 
 self.addEventListener('install', (event) => {

@@ -58,7 +58,8 @@ import {
 } from '../lib/listingPlanner'
 import type { PlannerApiResult } from '../lib/listingPlannerApi'
 import { DEFAULT_AMAZON_MARKETPLACE_ID, type AmazonMarketplaceId } from '../lib/amazonMarketplaces'
-import { getAllAmazonPlannerSessions } from '../lib/db'
+import { getAllAmazonPlannerSessions, storeImage } from '../lib/db'
+import { cacheImage } from '../lib/imageCache'
 import { isPlannerTaskFailed, isPlannerTaskPending } from './planner/plannerTaskSafety'
 import { getInputImageLimitForSettings, normalizeParamsForSettings } from '../lib/paramCompatibility'
 import { addPromptRewriteGuard, appendOutputResolutionToPrompt } from '../lib/imageApiShared'
@@ -68,6 +69,7 @@ import {
   getPlannerCreativeOverride,
   getPlannerSourceIssue,
   plannerUsesStyleReference,
+  resolveSlotInputImages,
   type PlannerSource,
 } from '../lib/plannerImageRequest'
 import { resolvePlannerStyleReference } from '../lib/plannerActionPolicy'
@@ -107,6 +109,8 @@ import {
   useAmazonPlannerController,
 } from './planner/useAmazonPlannerController'
 import {
+  CUSTOM_STYLE_CANDIDATE,
+  CUSTOM_STYLE_CANDIDATE_INDEX,
   STYLE_DENSITY_OPTIONS,
   createPlannerSessionId,
   fromSessionDraft,
@@ -212,12 +216,14 @@ export default function AmazonPlanner({
   const setShowSettings = useStore((s) => s.setShowSettings)
   const setConfirmDialog = useStore((s) => s.setConfirmDialog)
   const removeInputImage = useStore((s) => s.removeInputImage)
+  const moveInputImage = useStore((s) => s.moveInputImage)
   const clearInputImages = useStore((s) => s.clearInputImages)
   const setInputImages = useStore((s) => s.setInputImages)
   const setLightboxImageId = useStore((s) => s.setLightboxImageId)
   const showToast = useStore((s) => s.showToast)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
+  const customStyleInputRef = useRef<HTMLInputElement>(null)
   const plannerAbortControllerRef = useRef<AbortController | null>(null)
   const styleAbortControllerRef = useRef<AbortController | null>(null)
   const submissionInFlightRef = useRef(false)
@@ -300,6 +306,11 @@ export default function AmazonPlanner({
   const [isLoadingProjectImages, setIsLoadingProjectImages] = useState(false)
   const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>(workspaceDraft.promptOverrides)
   const [promptEditor, setPromptEditor] = useState<PromptEditorState | null>(workspaceDraft.promptEditor)
+  const [referenceLabels, setReferenceLabels] = useState<Record<string, string>>(workspaceDraft.referenceLabels ?? {})
+  const [slotReferenceImageIds, setSlotReferenceImageIds] = useState<Record<string, string[]>>(
+    workspaceDraft.slotReferenceImageIds ?? {},
+  )
+  const [keepStyleBoardOnReplan, setKeepStyleBoardOnReplan] = useState(true)
   useEffect(() => {
     onBusyChange(
       isPlanning ||
@@ -347,6 +358,8 @@ export default function AmazonPlanner({
         batchSelectedIndexes,
         promptOverrides,
         promptEditor,
+        ...(Object.keys(referenceLabels).length ? { referenceLabels } : {}),
+        ...(Object.keys(slotReferenceImageIds).length ? { slotReferenceImageIds } : {}),
       }
       onWorkspaceChange(
         nextWorkspace,
@@ -387,6 +400,8 @@ export default function AmazonPlanner({
     batchSelectedIndexes,
     promptOverrides,
     promptEditor,
+    referenceLabels,
+    slotReferenceImageIds,
     inputImages,
     onWorkspaceChange,
     showToast,
@@ -456,11 +471,21 @@ export default function AmazonPlanner({
         ? seriesStyleGuides.aplus
         : seriesStyleGuides.listing
   const activeStyleCandidates = styleCandidates
+  const customStyleImage =
+    styleImages.find((image) => image.candidateIndex === CUSTOM_STYLE_CANDIDATE_INDEX && image.status === 'done') ??
+    null
   const selectedStyleImage =
     selectedStyleIndex == null
       ? null
       : (styleImages.find((image) => image.candidateIndex === selectedStyleIndex && image.status === 'done') ?? null)
-  const selectedStyleCandidate = selectedStyleIndex == null ? null : (activeStyleCandidates[selectedStyleIndex] ?? null)
+  const selectedStyleCandidate =
+    selectedStyleIndex == null
+      ? null
+      : selectedStyleIndex === CUSTOM_STYLE_CANDIDATE_INDEX
+        ? customStyleImage
+          ? CUSTOM_STYLE_CANDIDATE
+          : null
+        : (activeStyleCandidates[selectedStyleIndex] ?? null)
   const styleLightboxImageIds = useMemo(
     () => styleImages.flatMap((image) => (image.status === 'done' && image.imageId ? [image.imageId] : [])),
     [styleImages],
@@ -491,6 +516,7 @@ export default function AmazonPlanner({
       seriesStyleGuide: activeSeriesStyleGuide,
       styleImageId: selectedStyleImage?.imageId,
       inputImages: images,
+      referenceLabels,
     })
   const activePlan = plannerMode === 'aplus' ? selectedAPlusPlan : selectedPlan
   const activeCreativePrompt = activePlan
@@ -546,7 +572,9 @@ export default function AmazonPlanner({
   const actionLabel = plannerMode === 'aplus' ? selectedAPlusPlan?.label : selectedPlan?.label
   const showStickyActions = plannerMode === 'aplus' ? aPlusPlansWithSizes.length > 0 : imagePlans.length > 0
   const currentActionKey = getPlannerActionKey(plannerMode, visiblePlanIndex, actionSlot)
-  const activeRequest = activePlan ? assembleImageRequest(activePlan, currentActionKey) : null
+  const activeSlotSelectedIds = currentActionKey ? slotReferenceImageIds[currentActionKey] : undefined
+  const activeSlotInputImages = resolveSlotInputImages(inputImages, activeSlotSelectedIds)
+  const activeRequest = activePlan ? assembleImageRequest(activePlan, currentActionKey, activeSlotInputImages) : null
   const getGenerationParams = (size: string) => ({ ...DEFAULT_PARAMS, size, moderation: params.moderation, n: 1 })
   const imageRequestSettings = imageGenerationProfile
     ? createSettingsForApiProfile(settings, imageGenerationProfile)
@@ -557,9 +585,9 @@ export default function AmazonPlanner({
   const limit = getInputImageLimitForSettings(imageRequestSettings)
   const getReferenceLimitIssue = (request: NonNullable<typeof activeRequest>, referenceCount: number) =>
     referenceCount > limit || (limit < API_MAX_IMAGES && request.ids.length > limit)
-      ? `当前生图配置最多接收 ${limit} 张图片${request.styleImageId ? '（含风格板），请减少商品参考图后重新策划。' : '，请减少参考图后重新策划。'}`
+      ? `当前生图配置最多接收 ${limit} 张图片${request.styleImageId ? '（含风格板），请减少本图参考图或取消多余参考图。' : '，请减少本图参考图。'}`
       : ''
-  const referenceLimitIssue = activeRequest ? getReferenceLimitIssue(activeRequest, inputImages.length) : ''
+  const referenceLimitIssue = activeRequest ? getReferenceLimitIssue(activeRequest, activeSlotInputImages.length) : ''
   const activeRequestPrompt = activeRequest
     ? appendOutputResolutionToPrompt(
         replaceImageMentionsForApi(activeRequest.prompt, activeRequest.ids.length),
@@ -742,6 +770,8 @@ export default function AmazonPlanner({
       aPlusModuleSpecsByType,
       resolution,
       referenceImageIds: plannedSource?.referenceImageIds ?? inputImages.map((image) => image.id),
+      referenceLabels,
+      slotReferenceImageIds,
       seriesStyleGuides,
       styleCandidates,
       styleImages,
@@ -805,20 +835,6 @@ export default function AmazonPlanner({
   useEffect(() => {
     styleImagesRef.current = styleImages
   }, [styleImages])
-
-  const clearStyleBoardImages = (persist = false) => {
-    styleImagesRef.current = []
-    setStyleImages([])
-    setSelectedStyleIndex(null)
-    setStylePreview(null)
-    setStyleError('')
-    if (persist) {
-      updateCurrentPlannerSession({
-        styleImages: [],
-        selectedStyleIndex: null,
-      })
-    }
-  }
 
   const markActionProgress = (key: string, progress: PlannerActionProgress) => {
     if (!key) return
@@ -911,9 +927,126 @@ export default function AmazonPlanner({
     }
   }
 
+  const handleReferenceLabelChange = (imageId: string, label: string) => {
+    const next = { ...referenceLabels }
+    if (label.trim()) next[imageId] = label
+    else delete next[imageId]
+    setReferenceLabels(next)
+    updateCurrentPlannerSession({ referenceLabels: next })
+  }
+
+  const handleMoveReferenceImage = (fromIndex: number, toIndex: number) => {
+    if (isPlannerRequestBusy) {
+      showToast('AI 请求处理中，请先停止或等待完成', 'info')
+      return
+    }
+    const targetIdx = fromIndex < toIndex ? toIndex + 1 : toIndex
+    moveInputImage(fromIndex, targetIdx)
+  }
+
+  const toggleSlotReferenceImage = (imageId: string) => {
+    if (!currentActionKey) return
+    const allIds = inputImages.map((image) => image.id)
+    const currentSelected = resolveSlotInputImages(inputImages, slotReferenceImageIds[currentActionKey]).map(
+      (image) => image.id,
+    )
+    const isCurrentlySelected = currentSelected.includes(imageId)
+    if (isCurrentlySelected && currentSelected.length <= 1) {
+      showToast('至少保留 1 张参考图', 'info')
+      return
+    }
+    const nextSelectedSet = new Set(
+      isCurrentlySelected ? currentSelected.filter((id) => id !== imageId) : [...currentSelected, imageId],
+    )
+    const nextSelected = allIds.filter((id) => nextSelectedSet.has(id))
+    const nextMap = { ...slotReferenceImageIds }
+    if (nextSelected.length === allIds.length) delete nextMap[currentActionKey]
+    else nextMap[currentActionKey] = nextSelected
+    setSlotReferenceImageIds(nextMap)
+    updateCurrentPlannerSession({ slotReferenceImageIds: nextMap })
+  }
+
+  const resetSlotReferenceImages = () => {
+    if (!currentActionKey || !slotReferenceImageIds[currentActionKey]) return
+    const nextMap = { ...slotReferenceImageIds }
+    delete nextMap[currentActionKey]
+    setSlotReferenceImageIds(nextMap)
+    updateCurrentPlannerSession({ slotReferenceImageIds: nextMap })
+  }
+
+  const syncPlannedSourceToCurrent = () => {
+    const nextSource: PlannerSource = {
+      listingText,
+      referenceImageIds: inputImages.map(({ id }) => id),
+    }
+    setPlannedSource(nextSource)
+    updateCurrentPlannerSession({
+      ...nextSource,
+      referenceLabels,
+      slotReferenceImageIds,
+    })
+    showToast('已将最新参考图同步至当前方案（已保留风格板与已生成图片）', 'success')
+  }
+
+  const handleCustomStyleUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      showToast('请选择图片文件作为自定义风格参考图', 'error')
+      return
+    }
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error ?? new Error('读取图片失败'))
+        reader.readAsDataURL(file)
+      })
+      const imageId = await storeImage(dataUrl, 'upload')
+      cacheImage(imageId, dataUrl)
+      const nextStyleImages = upsertStyleImageState(styleImagesRef.current, {
+        candidateIndex: CUSTOM_STYLE_CANDIDATE_INDEX,
+        status: 'done',
+        imageId,
+        dataUrl,
+      })
+      styleImagesRef.current = nextStyleImages
+      setStyleImages(nextStyleImages)
+      setSelectedStyleIndex(CUSTOM_STYLE_CANDIDATE_INDEX)
+      setStyleError('')
+      updateCurrentPlannerSession({
+        styleImages: getSessionStyleImages(nextStyleImages),
+        selectedStyleIndex: CUSTOM_STYLE_CANDIDATE_INDEX,
+      })
+      showToast('已上传并选中自定义风格板', 'success')
+    } catch (err) {
+      showToast(`上传风格板失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const removeCustomStyleImage = () => {
+    const nextStyleImages = styleImages.filter((image) => image.candidateIndex !== CUSTOM_STYLE_CANDIDATE_INDEX)
+    const nextSelected = selectedStyleIndex === CUSTOM_STYLE_CANDIDATE_INDEX ? null : selectedStyleIndex
+    styleImagesRef.current = nextStyleImages
+    setStyleImages(nextStyleImages)
+    setSelectedStyleIndex(nextSelected)
+    setStylePreview(null)
+    updateCurrentPlannerSession({
+      styleImages: getSessionStyleImages(nextStyleImages),
+      selectedStyleIndex: nextSelected,
+    })
+  }
+
   const applyAndSubmit = async () => {
     if (submissionInFlightRef.current || submitDisabled || !activePlan || hasPendingSlotTask(activePlan.slot)) return
-    if (!preparePlannerSlot(activePlan, currentActionKey, useStore.getState().inputImages, true)) return
+    const originalInputImages = [...useStore.getState().inputImages]
+    const slotImages = resolveSlotInputImages(originalInputImages, slotReferenceImageIds[currentActionKey])
+    if (!preparePlannerSlot(activePlan, currentActionKey, slotImages, true)) return
+    const temporarilyFiltered =
+      slotImages.length !== originalInputImages.length ||
+      slotImages.some((image, idx) => image.id !== originalInputImages[idx]?.id)
+    if (temporarilyFiltered) useStore.setState({ inputImages: slotImages })
     submissionInFlightRef.current = true
     const contextVersion = contextVersionRef.current
     const submittedActionKey = currentActionKey
@@ -925,6 +1058,9 @@ export default function AmazonPlanner({
     } catch (error) {
       if (contextVersionRef.current === contextVersion) showToast(String(error), 'error')
     } finally {
+      if (temporarilyFiltered && contextVersionRef.current === contextVersion) {
+        useStore.setState({ inputImages: originalInputImages })
+      }
       submissionInFlightRef.current = false
       setIsSubmitting(false)
     }
@@ -974,8 +1110,9 @@ export default function AmazonPlanner({
         const plan = plannerMode === 'aplus' ? aPlusPlansWithSizes[index] : imagePlans[index]
         if (!plan || hasPendingSlotTask(plan.slot)) continue
         const actionKey = getPlannerActionKey(plannerMode, index, plan.slot)
-        useStore.getState().setInputImages(originalInputImages)
-        if (!preparePlannerSlot(plan, actionKey, originalInputImages, true)) continue
+        const slotImages = resolveSlotInputImages(originalInputImages, slotReferenceImageIds[actionKey])
+        useStore.getState().setInputImages(slotImages)
+        if (!preparePlannerSlot(plan, actionKey, slotImages, true)) continue
         if ((await submitTask()) && contextVersionRef.current === contextVersion) {
           markActionProgress(actionKey, 'submitted')
           submitted += 1
@@ -1092,14 +1229,21 @@ export default function AmazonPlanner({
 
     const controller = new AbortController()
     styleAbortControllerRef.current = controller
+    const existingCustomStyle = styleImagesRef.current.find(
+      (image) => image.candidateIndex === CUSTOM_STYLE_CANDIDATE_INDEX && image.status === 'done',
+    )
+    const preserveCustomSelection = Boolean(existingCustomStyle && selectedStyleIndex === CUSTOM_STYLE_CANDIDATE_INDEX)
     setIsGeneratingStyleImages(true)
     setStyleError('')
-    setSelectedStyleIndex(null)
+    if (!preserveCustomSelection) setSelectedStyleIndex(null)
     setStylePreview(null)
-    const initialStyleImages: StyleImageState[] = activeStyleCandidates.map((_, index) => ({
-      candidateIndex: index,
-      status: 'running',
-    }))
+    const initialStyleImages: StyleImageState[] = [
+      ...(existingCustomStyle ? [existingCustomStyle] : []),
+      ...activeStyleCandidates.map((_, index) => ({
+        candidateIndex: index,
+        status: 'running' as const,
+      })),
+    ]
     styleImagesRef.current = initialStyleImages
     setStyleImages(initialStyleImages)
 
@@ -1129,14 +1273,17 @@ export default function AmazonPlanner({
       })
       if (styleAbortControllerRef.current !== controller) return
       setReferencePayloadNotice(workflow.referencePayloadNotice)
-      const nextStyleImages = workflow.styleImages
+      const latestCustomStyle = styleImagesRef.current.find(
+        (image) => image.candidateIndex === CUSTOM_STYLE_CANDIDATE_INDEX && image.status === 'done',
+      )
+      const nextStyleImages = [...(latestCustomStyle ? [latestCustomStyle] : []), ...workflow.styleImages]
       styleImagesRef.current = nextStyleImages
       setStyleImages(nextStyleImages)
 
-      const failed = nextStyleImages.filter((image) => image.status === 'error')
+      const failed = workflow.styleImages.filter((image) => image.status === 'error')
       updateCurrentPlannerSession({
         styleImages: getSessionStyleImages(nextStyleImages),
-        selectedStyleIndex: null,
+        selectedStyleIndex: preserveCustomSelection ? CUSTOM_STYLE_CANDIDATE_INDEX : null,
       })
       if (failed.length === activeStyleCandidates.length) {
         const message = failed[0]?.error || '风格板生成失败'
@@ -1359,10 +1506,32 @@ export default function AmazonPlanner({
     setSeriesStyleGuides(nextSeriesStyleGuides)
     setStyleCandidates(result.styleCandidates)
     const nextSource = { listingText, referenceImageIds: inputImages.map(({ id }) => id) }
+    const preservedCustomStyle =
+      keepStyleBoardOnReplan && selectedStyleImage?.imageId
+        ? {
+            candidateIndex: CUSTOM_STYLE_CANDIDATE_INDEX,
+            status: 'done' as const,
+            imageId: selectedStyleImage.imageId,
+            dataUrl: selectedStyleImage.dataUrl,
+          }
+        : customStyleImage
+          ? { ...customStyleImage }
+          : null
+    const nextPreservedStyleImages: StyleImageState[] = preservedCustomStyle ? [preservedCustomStyle] : []
+    const nextPreservedStyleIndex =
+      preservedCustomStyle && (keepStyleBoardOnReplan || selectedStyleIndex === CUSTOM_STYLE_CANDIDATE_INDEX)
+        ? CUSTOM_STYLE_CANDIDATE_INDEX
+        : null
+
     setPlannedSource(nextSource)
     setPromptOverrides({})
+    setSlotReferenceImageIds({})
     setPromptEditor(null)
-    clearStyleBoardImages(false)
+    styleImagesRef.current = nextPreservedStyleImages
+    setStyleImages(nextPreservedStyleImages)
+    setSelectedStyleIndex(nextPreservedStyleIndex)
+    setStylePreview(null)
+    setStyleError('')
     setPlannerError('')
     setActionProgress({})
     const nextSessionId = createPlannerSessionId()
@@ -1374,12 +1543,14 @@ export default function AmazonPlanner({
       tiktokDesignType,
       mode: result.mode,
       ...nextSource,
+      referenceLabels,
+      slotReferenceImageIds: {},
       promptOverrides: {},
       draft: toSessionDraft(nextDraft),
       seriesStyleGuides: nextSeriesStyleGuides,
       styleCandidates: result.styleCandidates,
-      styleImages: [],
-      selectedStyleIndex: null,
+      styleImages: getSessionStyleImages(nextPreservedStyleImages),
+      selectedStyleIndex: nextPreservedStyleIndex,
       styleDensityMode,
       imagePlans: nextImagePlans,
       aPlusPlans: nextAPlusPlans,
@@ -1430,6 +1601,7 @@ export default function AmazonPlanner({
         baseDraft: draft,
         profile: plannerProfile,
         referenceImageDataUrls: inputImages.map((image) => image.dataUrl),
+        referenceImageLabels: inputImages.map((image) => referenceLabels[image.id]?.trim() ?? ''),
         mode: plannerPlatform === 'tiktok' ? 'listing' : plannerMode,
         platform: plannerPlatform,
         marketplaceId,
@@ -1652,6 +1824,7 @@ export default function AmazonPlanner({
     setPlannerError('')
     setActionProgress({})
     setPromptOverrides({})
+    setSlotReferenceImageIds({})
     setPromptEditor(null)
     setCurrentPlannerSessionId(null)
   }
@@ -1796,6 +1969,8 @@ export default function AmazonPlanner({
     setCurrentPlannerSessionId(session.id)
     setShowPlannerHistory(false)
     setActionProgress({})
+    setReferenceLabels(session.referenceLabels ?? {})
+    setSlotReferenceImageIds(session.slotReferenceImageIds ?? {})
     setPromptOverrides(session.id === currentPlannerSessionId ? promptOverrides : (session.promptOverrides ?? {}))
     setPromptEditor(null)
     const missingCount = session.referenceImageIds.length - restoredReferences.length
@@ -1893,6 +2068,7 @@ export default function AmazonPlanner({
 
   const handleRefDragOver = (event: DragEvent<HTMLElement>) => {
     if (isPlannerRequestBusy || atImageLimit) return
+    if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     if (!isDraggingRefImages) setIsDraggingRefImages(true)
@@ -2122,6 +2298,18 @@ export default function AmazonPlanner({
               fieldClass={FIELD_CLASS}
               labelClass={LABEL_CLASS}
             />
+            {hasPlanOptions && selectedStyleImage?.imageId && (
+              <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs text-[var(--text-2)] select-none">
+                <input
+                  type="checkbox"
+                  checked={keepStyleBoardOnReplan}
+                  onChange={(event) => setKeepStyleBoardOnReplan(event.target.checked)}
+                  disabled={isPlanning}
+                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                />
+                <span>重新策划时保留当前已选风格板（自动保留为自定义风格参考）</span>
+              </label>
+            )}
           </div>
           {plannerMode === 'aplus' && aPlusPlansWithSizes.length === 0 && (
             <div className="mb-4 rounded-xl border border-[var(--line)] bg-[var(--surface-inset)] p-3.5">
@@ -2272,8 +2460,11 @@ export default function AmazonPlanner({
             {inputImages.length > 0 ? (
               <PlannerReferenceImageGrid
                 images={inputImages}
+                labels={referenceLabels}
                 disabled={isPlannerRequestBusy}
                 onRemove={removeInputImage}
+                onLabelChange={handleReferenceLabelChange}
+                onMove={handleMoveReferenceImage}
               />
             ) : (
               <button
@@ -2293,11 +2484,24 @@ export default function AmazonPlanner({
               </button>
             )}
 
+            {hasPlanOptions && sourceIssue && (
+              <div className="ui-callout ui-callout-warning mt-3 flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                <span className="min-w-0 flex-1 leading-relaxed">{sourceIssue}</span>
+                <button
+                  type="button"
+                  onClick={syncPlannedSourceToCurrent}
+                  className="ui-btn ui-btn-primary ui-btn-sm h-8 shrink-0"
+                >
+                  同步参考图到当前方案（保留风格板）
+                </button>
+              </div>
+            )}
+
             <p className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--surface-inset)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--text-2)]">
               <strong className="font-semibold text-[var(--text-1)]">多配件上传建议：</strong>
               若产品包含收纳包、线材、转接头、说明书等配件，且需要生成「配件清单 / What’s
-              Included」类附图，请一并上传全部配件实物图；建议将多件配件摆拍为 1～2
-              张清晰全家福或拼图，既节省参考图名额、保持比例一致，也可避免生图模型因缺少实物参考而拒画或臆造。
+              Included」类附图，请一并上传全部配件实物图（支持拖拽卡片调整顺序与下方填写配件标签）；建议将多件配件摆拍为
+              1～2 张清晰全家福或拼图，既节省参考图名额、保持比例一致，也可避免生图模型因缺少实物参考而拒画或臆造。
             </p>
 
             {atImageLimit && (
@@ -2362,6 +2566,21 @@ export default function AmazonPlanner({
                 </div>
                 <button
                   type="button"
+                  onClick={() => customStyleInputRef.current?.click()}
+                  className="ui-btn h-9 text-xs sm:text-sm"
+                >
+                  <UploadCloudIcon className="h-4 w-4" />
+                  {customStyleImage ? '替换自定义风格图' : '上传自定义风格图'}
+                </button>
+                <input
+                  ref={customStyleInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleCustomStyleUpload}
+                />
+                <button
+                  type="button"
                   onClick={confirmGenerateStyleImages}
                   disabled={isGeneratingStyleImages || activeStyleCandidates.length === 0}
                   className={`ui-btn ui-btn-primary h-9 text-sm ${guideState.target === 'style' ? 'ring-2 ring-[var(--accent-ring)] ring-offset-2' : ''}`}
@@ -2403,6 +2622,70 @@ export default function AmazonPlanner({
             </div>
             {styleError && (
               <div className="ui-callout ui-callout-danger mt-3 py-2 text-xs leading-relaxed">{styleError}</div>
+            )}
+            {customStyleImage && (
+              <div
+                onMouseEnter={(event) => updateStylePreview(CUSTOM_STYLE_CANDIDATE, customStyleImage, event)}
+                onMouseMove={(event) => updateStylePreview(CUSTOM_STYLE_CANDIDATE, customStyleImage, event)}
+                onMouseLeave={() => setStylePreview(null)}
+                className={`mt-3 flex flex-wrap items-center gap-3 rounded-xl border p-3 transition ${
+                  selectedStyleIndex === CUSTOM_STYLE_CANDIDATE_INDEX
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-2 ring-[var(--accent-ring)]'
+                    : 'border-[var(--line)] bg-[var(--surface-solid)] hover:border-[var(--line-strong)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => selectStyleCandidate(CUSTOM_STYLE_CANDIDATE_INDEX)}
+                  className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface-inset)]"
+                >
+                  {customStyleImage.dataUrl ? (
+                    <img
+                      src={customStyleImage.dataUrl}
+                      alt={CUSTOM_STYLE_CANDIDATE.label}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-[var(--text-3)]">加载中</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectStyleCandidate(CUSTOM_STYLE_CANDIDATE_INDEX)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[var(--text-1)]">{CUSTOM_STYLE_CANDIDATE.label}</span>
+                    {selectedStyleIndex === CUSTOM_STYLE_CANDIDATE_INDEX && (
+                      <span className="rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        已选
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-2)]">
+                    {CUSTOM_STYLE_CANDIDATE.description}
+                  </div>
+                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {customStyleImage.imageId && (
+                    <button
+                      type="button"
+                      onClick={() => openStylePreview(customStyleImage.imageId!)}
+                      className="ui-btn ui-btn-sm h-8 px-2 text-xs"
+                    >
+                      <EyeIcon className="h-3.5 w-3.5" />
+                      查看
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={removeCustomStyleImage}
+                    className="ui-btn ui-btn-danger-soft ui-btn-sm h-8 px-2 text-xs"
+                  >
+                    移除
+                  </button>
+                </div>
+              </div>
             )}
             {activeStyleCandidates.length > 0 && (
               <div
@@ -2878,6 +3161,50 @@ export default function AmazonPlanner({
                   </div>
                 </div>
               )}
+              {inputImages.length > 1 && (
+                <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--surface-inset)] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-1)]">
+                      本图使用参考图（{activeSlotInputImages.length}/{inputImages.length}）
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-[var(--text-3)]">可为当前图片位单独勾选所需实物或配件图</span>
+                      {slotReferenceImageIds[currentActionKey] && (
+                        <button
+                          type="button"
+                          onClick={resetSlotReferenceImages}
+                          className="ui-btn ui-btn-sm h-7 px-2 text-[11px]"
+                        >
+                          全选恢复
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {inputImages.map((image, index) => {
+                      const checked = activeSlotInputImages.some((item) => item.id === image.id)
+                      const label = referenceLabels[image.id]?.trim()
+                      return (
+                        <button
+                          key={image.id}
+                          type="button"
+                          aria-pressed={checked}
+                          onClick={() => toggleSlotReferenceImage(image.id)}
+                          className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition ${
+                            checked
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-1)]'
+                              : 'border-[var(--line)] bg-[var(--surface-solid)] text-[var(--text-3)] opacity-60 hover:opacity-90'
+                          }`}
+                        >
+                          <img src={image.dataUrl} alt="" className="h-6 w-6 rounded object-cover" />
+                          <span className="font-semibold">图 {index + 1}</span>
+                          {label && <span className="max-w-[96px] truncate text-[11px]">· {label}</span>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
               <details ref={requestPreviewRef} className="planner-disclosure mt-4">
                 <summary>生图请求预览（含提示词与参考图顺序）</summary>
                 <div className="space-y-2 p-4 text-xs leading-relaxed">
@@ -2887,9 +3214,11 @@ export default function AmazonPlanner({
                   <p>
                     附件：
                     {activeRequest?.ids
-                      .map(
-                        (_id, index) => `${index + 1}. ${index === activeRequest.styleIndex ? '风格板' : '商品参考图'}`,
-                      )
+                      .map((id, index) => {
+                        if (index === activeRequest.styleIndex) return `${index + 1}. 风格板`
+                        const label = referenceLabels[id]?.trim()
+                        return `${index + 1}. ${label ? `商品参考图（${label}）` : '商品参考图'}`
+                      })
                       .join(' · ') || '无'}
                   </p>
                   <p className="text-[var(--text-3)]">部分服务商使用尺寸档位或比例，最终成图以服务商返回为准。</p>
@@ -3007,6 +3336,15 @@ export default function AmazonPlanner({
                         }`}
                       >
                         {actionGuidance}
+                        {sourceIssue && (
+                          <button
+                            type="button"
+                            onClick={syncPlannedSourceToCurrent}
+                            className="ui-btn ui-btn-primary ui-btn-sm mt-2 h-7 text-[11px]"
+                          >
+                            同步参考图（保留风格板）
+                          </button>
+                        )}
                         {mainStyleGuidance && (
                           <span className="mt-1 block text-[11px] font-normal opacity-80">{mainStyleGuidance}</span>
                         )}

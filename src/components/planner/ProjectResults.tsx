@@ -1,18 +1,128 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ensureImageCached,
   ensureImageThumbnailCached,
   subscribeImageThumbnail,
   resumeTaskRecovery,
   retryTask,
+  updateTaskInStore,
   useStore,
 } from '../../store'
+import { storeImage } from '../../lib/db'
+import { cacheImage } from '../../lib/imageCache'
 import { canResumeTaskRecovery, isTaskReconnecting } from '../../lib/taskRecovery'
 import { projectTasks } from '../../lib/generationProjects'
-import { downloadProjectFinals } from '../../lib/projectExport'
+import { downloadProjectFinals, type ProjectExportMode } from '../../lib/projectExport'
+import {
+  inspectProductImageDataUrl,
+  purifyWhiteBackgroundDataUrl,
+  type ComplianceBadgeStatus,
+  type ProductImageComplianceReport,
+} from '../../lib/productImageCheck'
 import { getWorkflowLabel } from '../../lib/taskHistory'
 import { getAPlusContentTypeLabel } from '../../lib/listingPlanner'
-import type { GenerationProject } from '../../types'
-import { CheckIcon, DownloadIcon, EyeIcon, RefreshIcon } from '../icons'
+import type { GenerationProject, TaskRecord } from '../../types'
+import { CheckIcon, DownloadIcon, EyeIcon, RefreshIcon, SparklesIcon } from '../icons'
+
+const complianceReportCache = new Map<string, ProductImageComplianceReport>()
+
+function getComplianceBadgeClass(status: ComplianceBadgeStatus) {
+  if (status === 'pass') return 'ui-badge ui-badge-success'
+  if (status === 'warning') return 'ui-badge ui-badge-warning'
+  return 'ui-badge ui-badge-danger'
+}
+
+function ImageComplianceBar({
+  imageId,
+  task,
+  slotKey,
+  isSelected,
+  onFinalChange,
+}: {
+  imageId: string
+  task: TaskRecord
+  slotKey: string
+  isSelected: boolean
+  onFinalChange: ProjectFinalChange
+}) {
+  const showToast = useStore((s) => s.showToast)
+  const workflow = task.category?.workflow
+  const slot = task.category?.amazonSlot
+  const cacheKey = `${imageId}:${workflow ?? ''}:${slot ?? ''}`
+  const [report, setReport] = useState<ProductImageComplianceReport | null>(
+    () => complianceReportCache.get(cacheKey) ?? null,
+  )
+  const [purifying, setPurifying] = useState(false)
+
+  useEffect(() => {
+    const cached = complianceReportCache.get(cacheKey)
+    if (cached) {
+      setReport(cached)
+      return
+    }
+    let canceled = false
+    void ensureImageCached(imageId)
+      .then((dataUrl) => (dataUrl ? inspectProductImageDataUrl(dataUrl, { workflow, slot }) : null))
+      .then((inspected) => {
+        if (canceled || !inspected) return
+        complianceReportCache.set(cacheKey, inspected)
+        setReport(inspected)
+      })
+      .catch(() => {
+        // Silent fallback when image is unavailable or canvas cannot inspect
+      })
+    return () => {
+      canceled = true
+    }
+  }, [cacheKey, imageId, slot, workflow])
+
+  const handlePurify = async () => {
+    if (purifying) return
+    setPurifying(true)
+    try {
+      const dataUrl = await ensureImageCached(imageId)
+      if (!dataUrl) throw new Error('原图已丢失，无法提纯白底')
+      const { dataUrl: purifiedDataUrl } = await purifyWhiteBackgroundDataUrl(dataUrl)
+      const newImageId = await storeImage(purifiedDataUrl, 'generated')
+      cacheImage(newImageId, purifiedDataUrl)
+      const nextOutputImages = task.outputImages.map((id) => (id === imageId ? newImageId : id))
+      updateTaskInStore(task.id, { outputImages: nextOutputImages })
+      if (isSelected) onFinalChange(slotKey, task.id, newImageId)
+      showToast('已完成主图纯白底提纯', 'success')
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      setPurifying(false)
+    }
+  }
+
+  if (!report) return null
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+      <span className={`${getComplianceBadgeClass(report.resolutionStatus)} px-1.5 py-0.5 text-[10px]`}>
+        {report.resolutionLabel}
+      </span>
+      {report.whiteBackgroundStatus && report.whiteBackgroundLabel && (
+        <span className={`${getComplianceBadgeClass(report.whiteBackgroundStatus)} px-1.5 py-0.5 text-[10px]`}>
+          {report.whiteBackgroundLabel}
+        </span>
+      )}
+      {report.canPurifyWhite && task.status === 'done' && (
+        <button
+          type="button"
+          onClick={() => void handlePurify()}
+          disabled={purifying}
+          className="ui-btn ui-btn-sm h-6 px-2 text-[10.5px]"
+          title="将与边缘连通的偏灰背景提纯为纯白 RGB(255,255,255)"
+        >
+          <SparklesIcon className="h-3 w-3" />
+          {purifying ? '提纯中…' : '一键白底提纯'}
+        </button>
+      )}
+    </div>
+  )
+}
 
 export type ProjectFinalChange = (slotId: string, taskId: string | null, imageId?: string) => void
 
@@ -160,6 +270,15 @@ export default function ProjectResults({
               {selected && <CheckIcon className="h-3.5 w-3.5" />}
               {selected ? '已定稿 · 取消' : '选为定稿'}
             </button>
+            {task.status === 'done' && (
+              <ImageComplianceBar
+                imageId={imageId}
+                task={task}
+                slotKey={key}
+                isSelected={selected}
+                onFinalChange={onFinalChange}
+              />
+            )}
           </div>
         )
       })}
@@ -172,11 +291,14 @@ export default function ProjectResults({
       </button>
     </article>
   )
-  const runExport = async () => {
+  const runExport = async (mode: ProjectExportMode = 'original') => {
     setExporting(true)
     try {
-      const count = await downloadProjectFinals(project, tasks)
-      showToast(`已导出 ${count} 张项目定稿`, 'success')
+      const count = await downloadProjectFinals(project, tasks, { mode })
+      showToast(
+        mode === 'both' ? `已导出 ${count} 张定稿原图 + 平台规范压缩图` : `已导出 ${count} 张项目定稿`,
+        'success',
+      )
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), 'error')
     } finally {
@@ -206,19 +328,26 @@ export default function ProjectResults({
           </p>
         </div>
         {!slotId && (
-          <button
-            type="button"
-            disabled={exporting || !finalsCount}
-            onClick={() => void runExport()}
-            className={
-              finalsCount > 0
-                ? '!border-transparent !bg-[var(--cta-bg)] !text-[var(--cta-fg)] shadow-[var(--shadow-glow)] hover:!bg-[var(--cta-bg-hover)]'
-                : ''
-            }
-          >
-            <DownloadIcon className="h-3.5 w-3.5" />
-            {exporting ? '正在打包…' : `导出定稿（${finalsCount}）`}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={exporting || !finalsCount} onClick={() => void runExport('original')}>
+              <DownloadIcon className="h-3.5 w-3.5" />
+              {exporting ? '正在打包…' : `导出定稿（${finalsCount}）`}
+            </button>
+            <button
+              type="button"
+              disabled={exporting || !finalsCount}
+              onClick={() => void runExport('both')}
+              title="同时打包原图及 Amazon / A+ / TikTok 标准 upload 尺寸（≤2MB JPG）"
+              className={
+                finalsCount > 0
+                  ? '!border-transparent !bg-[var(--cta-bg)] !text-[var(--cta-fg)] shadow-[var(--shadow-glow)] hover:!bg-[var(--cta-bg-hover)]'
+                  : ''
+              }
+            >
+              <DownloadIcon className="h-3.5 w-3.5" />
+              {exporting ? '正在打包…' : '导出平台规范包'}
+            </button>
+          </div>
         )}
       </div>
 

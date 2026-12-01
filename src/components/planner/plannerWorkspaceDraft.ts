@@ -10,6 +10,8 @@ export const PLANNER_WORKSPACE_KEY = 'amazon-image-studio:planner-workspace:v1'
 // planner separate from history, including work that has never been submitted.
 export type PlannerWorkspaceDraft = Omit<PlannerControllerSnapshot, 'plannerSessions' | 'referenceImageIds'> & {
   plannedSource?: PlannerSource | null
+  referenceLabels?: Record<string, string>
+  slotReferenceImageIds?: Record<string, string[]>
   actionProgress: PlannerActionProgressMap
   promptOverrides: Record<string, string>
   promptEditor: PromptEditorState | null
@@ -71,6 +73,12 @@ export function readPlannerWorkspaceDraft(): PlannerWorkspaceDraft {
     return {
       ...empty,
       ...value,
+      ...(sanitizeReferenceLabels(value.referenceLabels)
+        ? { referenceLabels: sanitizeReferenceLabels(value.referenceLabels) }
+        : {}),
+      ...(sanitizeSlotReferenceImageIds(value.slotReferenceImageIds)
+        ? { slotReferenceImageIds: sanitizeSlotReferenceImageIds(value.slotReferenceImageIds) }
+        : {}),
       styleImages: value.styleImages.map((image: PlannerWorkspaceDraft['styleImages'][number]) => ({
         ...image,
         // A reload cannot resume the old JavaScript request.
@@ -80,6 +88,25 @@ export function readPlannerWorkspaceDraft(): PlannerWorkspaceDraft {
   } catch {
     return empty
   }
+}
+
+function sanitizeReferenceLabels(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const entries = Object.entries(value as Record<string, unknown>).filter(
+    ([k, v]) => typeof k === 'string' && typeof v === 'string' && Boolean(v.trim()),
+  )
+  return entries.length ? (Object.fromEntries(entries) as Record<string, string>) : undefined
+}
+
+function sanitizeSlotReferenceImageIds(value: unknown): Record<string, string[]> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const entries: Array<[string, string[]]> = []
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof k !== 'string' || !Array.isArray(v)) continue
+    const ids = v.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+    if (ids.length) entries.push([k, ids])
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined
 }
 
 export function savePlannerWorkspaceDraft(draft: PlannerWorkspaceDraft): void {

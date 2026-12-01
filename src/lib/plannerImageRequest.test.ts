@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildPlannerImageRequest, getPlannerSourceIssue, type PlannerSource } from './plannerImageRequest'
+import {
+  buildPlannerImageRequest,
+  formatProductReferenceLabelsGuide,
+  getPlannerSourceIssue,
+  resolveSlotInputImages,
+  type PlannerSource,
+} from './plannerImageRequest'
 import { buildAmazonStyleCandidatePrompt } from './listingPlanner'
 import type { AmazonMarketplaceId } from './amazonMarketplaces'
 
@@ -119,5 +125,25 @@ describe('final planner requests', () => {
     expect(withoutReferences).toContain('No product image is attached')
     expect(withoutReferences).not.toContain('from the uploaded product references')
     expect(buildAmazonStyleCandidatePrompt(candidate, '', true)).toContain('from the uploaded product references')
+  })
+
+  it('injects labeled reference guide and filters per-slot input images cleanly', () => {
+    const images = [{ id: 'host' }, { id: 'cable' }, { id: 'bag' }]
+    const labels = { host: '主电源主机', cable: '红黑电瓶夹' }
+    expect(formatProductReferenceLabelsGuide(images, labels)).toContain('- Input image 1: 主电源主机')
+    expect(formatProductReferenceLabelsGuide(images, labels)).toContain('- Input image 2: 红黑电瓶夹')
+
+    const filtered = resolveSlotInputImages(images, ['bag', 'host'])
+    expect(filtered.map((item) => item.id)).toEqual(['host', 'bag'])
+    expect(resolveSlotInputImages(images, ['deleted-id']).map((item) => item.id)).toEqual(['host', 'cable', 'bag'])
+
+    const request = buildPlannerImageRequest({
+      ...base,
+      inputImages: filtered,
+      referenceLabels: { ...labels, bag: '黑色收纳包' },
+    })
+    expect(request.prompt).toContain('Product reference labels (match each uploaded reference accurately):')
+    expect(request.prompt).toContain('- Input image 1: 主电源主机')
+    expect(request.prompt).toContain('- Input image 2: 黑色收纳包')
   })
 })

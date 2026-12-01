@@ -340,6 +340,8 @@ export interface AmazonPlannerSession {
   resolution: '2k' | '4k'
   listingText: string
   referenceImageIds: string[]
+  referenceLabels?: Record<string, string>
+  slotReferenceImageIds?: Record<string, string[]>
   draft: AmazonPlannerSessionDraft
   seriesStyleGuides: {
     listing: string

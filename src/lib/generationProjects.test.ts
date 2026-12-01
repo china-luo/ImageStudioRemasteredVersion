@@ -14,7 +14,7 @@ import {
   readActiveProjectId,
   rememberActiveProject,
 } from './generationProjects'
-import { buildProjectArchive } from './projectExport'
+import { buildProjectArchive, getPlatformExportSpecForTask } from './projectExport'
 import { collectReferencedImageIds } from './taskImageReferences'
 
 const task = (projectId: string, overrides: Partial<TaskRecord> = {}): TaskRecord => ({
@@ -154,5 +154,51 @@ describe('generation projects', () => {
       images: [{ taskId: selected.id, imageId: 'image-1' }],
     })
     await expect(buildProjectArchive(project, [selected], async () => undefined)).rejects.toThrow('丢失')
+  })
+
+  it('exports both originals and platform-ready upload images with standard specs', async () => {
+    const project = createGenerationProject()
+    project.name = 'JumpStarter'
+    const aplusTask = task(project.id, {
+      id: 'task-aplus',
+      category: {
+        workflow: 'amazon-aplus',
+        amazonSlot: 'A+P01',
+        projectId: project.id,
+        projectSlotId: 'slot-aplus',
+      },
+      outputImages: ['img-aplus'],
+    })
+    project.finals = { 'slot-aplus': { taskId: aplusTask.id, imageId: 'img-aplus' } }
+
+    expect(getPlatformExportSpecForTask(aplusTask, project)).toMatchObject({
+      width: 1464,
+      height: 600,
+      maxBytes: 2 * 1024 * 1024,
+      label: 'A+',
+    })
+
+    const renderMock = vi.fn(async (_dataUrl: string, spec: { width: number; height: number }) => ({
+      bytes: new Uint8Array([9, 8, 7]),
+      ext: 'jpg' as const,
+      width: spec.width,
+      height: spec.height,
+    }))
+    const archive = await buildProjectArchive(project, [aplusTask], async () => 'data:image/png;base64,AQID', {
+      mode: 'both',
+      renderPlatformImage: renderMock,
+    })
+    const files = unzipSync(archive.bytes)
+    expect(archive.fileName).toBe('JumpStarter_平台规范包.zip')
+    expect(Object.keys(files)).toEqual([
+      'originals/01_amazon-aplus_A+P01.png',
+      'platform-ready/01_amazon-aplus_A+P01_1464x600.jpg',
+      'manifest.json',
+    ])
+    expect(JSON.parse(strFromU8(files['manifest.json'])).images[0]).toMatchObject({
+      file: 'originals/01_amazon-aplus_A+P01.png',
+      platformFile: 'platform-ready/01_amazon-aplus_A+P01_1464x600.jpg',
+      platformSize: '1464x600',
+    })
   })
 })

@@ -674,6 +674,15 @@ function buildPlannerInstructions(
     : buildListingPlannerInstructions(baseDraft, marketplaceId)
 }
 
+function formatReferenceLabelsHint(referenceImageLabels?: string[]): string {
+  if (!referenceImageLabels?.length) return ''
+  const parts = referenceImageLabels.flatMap((label, index) => {
+    const trimmed = label?.trim()
+    return trimmed ? [`Image ${index + 1} = ${trimmed}`] : []
+  })
+  return parts.length ? `Uploaded reference image labels: ${parts.join('; ')}.` : ''
+}
+
 function buildPlannerInputText(
   listingText: string,
   mode: AmazonPlannerMode,
@@ -682,7 +691,9 @@ function buildPlannerInputText(
   tiktokDesignType: TiktokDesignType,
   marketplaceId?: AmazonMarketplaceId,
   aPlusModuleSpecs?: AmazonAPlusModuleSpec[],
+  referenceImageLabels?: string[],
 ) {
+  const labelsHint = formatReferenceLabelsHint(referenceImageLabels)
   if (platform === 'tiktok') {
     const slots = getTikTokSlots(tiktokDesignType)
     return [
@@ -690,9 +701,18 @@ function buildPlannerInputText(
       'Use the title and selling points from the pasted text. If a field is uncertain, infer conservatively from the product copy.',
       `Use these image slots exactly: ${slots.join(', ')}.`,
       'If reference images are attached, use them to understand the actual product appearance and included items.',
+      labelsHint,
       '',
       listingText,
-    ].join('\n')
+    ]
+      .filter(
+        (line, index, arr) =>
+          line !== '' ||
+          arr[index - 1] ===
+            'If reference images are attached, use them to understand the actual product appearance and included items.' ||
+          (labelsHint && arr[index - 1] === labelsHint),
+      )
+      .join('\n')
   }
 
   if (mode === 'aplus') {
@@ -704,9 +724,18 @@ function buildPlannerInputText(
       `Target marketplace language for visible customer-facing copy: ${marketplace.copyLanguage}.`,
       `Use these A+ modules exactly: ${specs.map((spec) => spec.slot).join(', ')}.`,
       'If reference images are attached, use them to understand the actual product appearance and included items.',
+      labelsHint,
       '',
       listingText,
-    ].join('\n')
+    ]
+      .filter(
+        (line, index, arr) =>
+          line !== '' ||
+          arr[index - 1] ===
+            'If reference images are attached, use them to understand the actual product appearance and included items.' ||
+          (labelsHint && arr[index - 1] === labelsHint),
+      )
+      .join('\n')
   }
 
   const marketplace = getAmazonMarketplace(marketplaceId)
@@ -715,9 +744,18 @@ function buildPlannerInputText(
     'Use the title and bullet points from the pasted text. If a field is uncertain, infer conservatively from the listing.',
     `Target marketplace language for visible customer-facing copy: ${marketplace.copyLanguage}.`,
     'If reference images are attached, use them to understand the actual product appearance and included items.',
+    labelsHint,
     '',
     listingText,
-  ].join('\n')
+  ]
+    .filter(
+      (line, index, arr) =>
+        line !== '' ||
+        arr[index - 1] ===
+          'If reference images are attached, use them to understand the actual product appearance and included items.' ||
+        (labelsHint && arr[index - 1] === labelsHint),
+    )
+    .join('\n')
 }
 
 function buildChatPlannerUserContent(text: string, referenceImageDataUrls: string[]) {
@@ -810,6 +848,7 @@ export async function callAmazonPlannerApi(options: {
   baseDraft: AmazonPromptDraft
   profile: ApiProfile
   referenceImageDataUrls?: string[]
+  referenceImageLabels?: string[]
   model?: string
   mode?: AmazonPlannerMode
   platform?: CommercePlannerPlatform
@@ -845,6 +884,7 @@ export async function callAmazonPlannerApi(options: {
     tiktokDesignType,
     marketplaceId,
     aPlusModuleSpecs,
+    options.referenceImageLabels,
   )
   const referenceImageDataUrls = options.referenceImageDataUrls ?? []
   const createRequestBody = (useChat: boolean) =>
