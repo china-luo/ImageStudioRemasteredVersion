@@ -367,6 +367,19 @@ export function getAmazonListingPlannerChecks(
   hasStyleReference: boolean,
   styleReferenceAppliesToPlan: boolean,
 ): Array<{ label: string; status: ComplianceStatus; detail: string }> {
+  const normalizedSize = size.trim().toLowerCase()
+  const isValidPlannerSize = /^(2048x2048|4096x4096|1536x2048|2880x3840)$/.test(normalizedSize)
+  const sizeDetail =
+    normalizedSize === '4096x4096'
+      ? '4K 方图'
+      : normalizedSize === '2048x2048'
+        ? '2K 方图'
+        : normalizedSize === '2880x3840'
+          ? '4K 竖图 (3:4)'
+          : normalizedSize === '1536x2048'
+            ? '2K 竖图 (3:4)'
+            : size || '未选择 2K/4K'
+
   return [
     {
       label: '商品名称',
@@ -375,8 +388,8 @@ export function getAmazonListingPlannerChecks(
     },
     {
       label: '图片规格',
-      status: /^(2048|4096)x(2048|4096)$/.test(size) ? 'ready' : 'warning',
-      detail: /4096x4096/.test(size) ? '4K 方图' : /2048x2048/.test(size) ? '2K 方图' : size || '未选择 2K/4K',
+      status: isValidPlannerSize ? 'ready' : 'warning',
+      detail: sizeDetail,
     },
     {
       label: '参考图',
@@ -387,7 +400,7 @@ export function getAmazonListingPlannerChecks(
       label: '风格板',
       status: !styleReferenceAppliesToPlan || hasStyleReference ? 'ready' : 'warning',
       detail: !styleReferenceAppliesToPlan
-        ? 'MAIN 主图不使用隐藏风格参考'
+        ? '纯白底主图不使用隐藏风格参考'
         : hasStyleReference
           ? '已选择隐藏风格参考'
           : '附图提交前必须选择风格板',

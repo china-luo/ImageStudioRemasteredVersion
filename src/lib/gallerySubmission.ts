@@ -11,7 +11,7 @@ import {
 import { getInputImageLimitForSettings } from './paramCompatibility'
 import { validateMaskMatchesImage } from './canvasImage'
 import { orderInputImagesForMask } from './mask'
-import { isAmazonListingMainSlot } from './listingPlanner'
+import { isAmazonListingMainSlot, isCommerceMainSlot } from './listingPlanner'
 import { getPlannerReferenceOrder } from './plannerImageRequest'
 
 export type PendingTaskCategory =
@@ -62,12 +62,10 @@ export type GallerySubmissionDependencies = {
 }
 
 function removeMainStyleReference(category: NonNullable<TaskRecord['category']>) {
-  if (
-    category.workflow !== 'amazon-listing' ||
-    !isAmazonListingMainSlot(category.amazonSlot) ||
-    !category.styleReferenceImageId
-  )
-    return category
+  const isPureWhiteMain =
+    (category.workflow === 'amazon-listing' && isAmazonListingMainSlot(category.amazonSlot)) ||
+    (category.workflow === 'tiktok-main' && isCommerceMainSlot('tiktok', category.amazonSlot))
+  if (!isPureWhiteMain || !category.styleReferenceImageId) return category
   const nextCategory = { ...category }
   delete nextCategory.styleReferenceImageId
   return nextCategory

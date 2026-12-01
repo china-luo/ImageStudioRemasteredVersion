@@ -82,7 +82,7 @@ import { normalizeParamsForSettings } from './lib/paramCompatibility'
 import { getTaskHistoryCategory } from './lib/taskHistory'
 import { migrateLegacyTaskStreamFields } from './lib/legacyTaskMigration'
 import { shouldOpenSupportPromptForTaskCompletion } from './lib/supportPrompt'
-import { isAmazonListingMainSlot } from './lib/listingPlanner'
+import { isAmazonListingMainSlot, isCommerceMainSlot } from './lib/listingPlanner'
 import {
   DEFAULT_SOP_DRAFT,
   DEFAULT_VOC_DRAFT,
@@ -229,7 +229,12 @@ function createNextSubmitTaskCategory(task: TaskRecord): NonNullable<TaskRecord[
       tiktokDesignType: workflow === 'tiktok-detail' ? 'detail' : 'main',
     }
     if (hasExplicitProductTitle || productTitle) category.productTitle = productTitle
-    if (styleReferenceImageId) category.styleReferenceImageId = styleReferenceImageId
+    if (
+      styleReferenceImageId &&
+      !(workflow === 'tiktok-main' && isCommerceMainSlot('tiktok', task.category?.amazonSlot))
+    ) {
+      category.styleReferenceImageId = styleReferenceImageId
+    }
     return category
   }
 

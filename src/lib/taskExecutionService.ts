@@ -20,6 +20,8 @@ import type { ApiProfile, AppSettings, MaskDraft, TaskParams, TaskRecord } from 
 type ExecutionState = {
   settings: AppSettings
   tasks: TaskRecord[]
+  inputImages?: Array<{ id: string }>
+  detailTaskId?: string | null
   maskDraft: MaskDraft | null
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void
   clearMaskDraft: () => void
@@ -162,7 +164,15 @@ export function createTaskExecutionService(dependencies: TaskExecutionDependenci
           if (!isCurrent()) return
           if (!maskDataUrl) throw new Error('遮罩图片已不存在')
         }
-        const prepared = await awaitTaskWork(preparePayload(inputDataUrls, maskDataUrl), controller.signal)
+        const prepared = await awaitTaskWork(
+          preparePayload(inputDataUrls, maskDataUrl, {
+            signal: controller.signal,
+            primaryMaxEdge: 1536,
+            primaryQuality: 0.9,
+            maxOriginalEdge: 2048,
+          }),
+          controller.signal,
+        )
         if (!isCurrent()) return
         if (
           taskProvider !== 'fal' &&
@@ -344,13 +354,30 @@ export function createTaskExecutionService(dependencies: TaskExecutionDependenci
             finishedAt: now(),
             elapsed: now() - task.createdAt,
           })
-          dependencies.getState().setDetailTaskId(taskId)
+          const postErrorState = dependencies.getState()
+          const hasOtherRunningTasks = postErrorState.tasks.some(
+            (item) => item.id !== taskId && item.status === 'running',
+          )
+          if (!hasOtherRunningTasks && !postErrorState.detailTaskId) {
+            postErrorState.setDetailTaskId(taskId)
+          } else {
+            postErrorState.showToast('部分生成任务失败，可在结果列表中查看详情', 'error')
+          }
         }
       } finally {
         if (pollTimer) clearTimeout(pollTimer)
         if (executions.get(taskId) === controller) {
           executions.delete(taskId)
-          task.inputImageIds.forEach(dependencies.forgetCachedImage)
+          const latestState = dependencies.getState()
+          const retainedIds = new Set<string>(latestState.inputImages?.map((image) => image.id) ?? [])
+          for (const item of latestState.tasks) {
+            if (item.id === taskId || item.status !== 'running') continue
+            for (const id of item.inputImageIds) retainedIds.add(id)
+            if (item.maskImageId) retainedIds.add(item.maskImageId)
+          }
+          for (const imageId of task.inputImageIds) {
+            if (!retainedIds.has(imageId)) dependencies.forgetCachedImage(imageId)
+          }
         }
       }
     },

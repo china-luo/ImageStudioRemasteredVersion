@@ -4,14 +4,28 @@ import { createPlannerSessionSnapshot } from './plannerHelpers'
 import type { AmazonPlannerSession } from '../../types'
 
 const hooks = vi.hoisted(() => ({ refs: [] as Array<{ current: unknown }>, index: 0 }))
-const db = vi.hoisted(() => ({ put: vi.fn(), remove: vi.fn() }))
+const db = vi.hoisted(() => ({ put: vi.fn(), remove: vi.fn(), store: vi.fn() }))
+const api = vi.hoisted(() => ({ callImageApi: vi.fn() }))
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
   useRef: (initial: unknown) => hooks.refs[hooks.index++] ?? (hooks.refs[hooks.index - 1] = { current: initial }),
   useCallback: (callback: unknown) => callback,
 }))
-vi.mock('../../lib/db', () => ({ putAmazonPlannerSession: db.put, deleteAmazonPlannerSession: db.remove }))
-import { useAmazonPlannerController, type PlannerControllerSnapshot } from './useAmazonPlannerController'
+vi.mock('../../lib/db', () => ({
+  putAmazonPlannerSession: db.put,
+  deleteAmazonPlannerSession: db.remove,
+  storeImage: db.store,
+}))
+vi.mock('../../lib/api', () => ({
+  callImageApi: api.callImageApi,
+}))
+import { DEFAULT_SETTINGS } from '../../lib/apiProfiles'
+import { DEFAULT_PARAMS } from '../../types'
+import {
+  generatePlannerStyleImages,
+  useAmazonPlannerController,
+  type PlannerControllerSnapshot,
+} from './useAmazonPlannerController'
 
 function fixture() {
   const workspace = createEmptyPlannerWorkspace()
@@ -98,5 +112,51 @@ describe('策划历史保存与删除隔离', () => {
     release()
     await Promise.all([first, second])
     expect(db.put.mock.calls.map(([session]) => session.selectedPlanIndex)).toEqual([1, 2])
+  })
+
+  it('caps concurrent style-board image requests at 2 and preserves order', async () => {
+    let active = 0
+    let maxActive = 0
+    const resolvers: Array<(img: string) => void> = []
+    api.callImageApi.mockReset().mockImplementation(() => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      return new Promise<{ images: string[] }>((resolve) => {
+        resolvers.push((img) => {
+          active--
+          resolve({ images: [img] })
+        })
+      })
+    })
+    db.store.mockReset().mockImplementation(async (_dataUrl: string) => `img-${db.store.mock.calls.length}`)
+
+    const controller = new AbortController()
+    const candidates = [0, 1, 2].map((i) => ({
+      label: `风格${i}`,
+      description: 'desc',
+      prompt: `prompt-${i}`,
+      negativePrompt: 'neg',
+    }))
+    const pending = generatePlannerStyleImages({
+      settings: DEFAULT_SETTINGS,
+      candidates,
+      seriesStyleGuide: 'guide',
+      params: DEFAULT_PARAMS,
+      referenceImageDataUrls: [],
+      signal: controller.signal,
+    })
+
+    await vi.waitFor(() => expect(api.callImageApi).toHaveBeenCalledTimes(2))
+    expect(maxActive).toBe(2)
+
+    resolvers[0]!('data:image/png;base64,one')
+    await vi.waitFor(() => expect(api.callImageApi).toHaveBeenCalledTimes(3))
+    expect(maxActive).toBe(2)
+
+    resolvers[1]!('data:image/png;base64,two')
+    resolvers[2]!('data:image/png;base64,three')
+    const result = await pending
+    expect(result.styleImages.map((item) => item.candidateIndex)).toEqual([0, 1, 2])
+    expect(result.styleImages.every((item) => item.status === 'done')).toBe(true)
   })
 })

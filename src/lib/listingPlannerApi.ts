@@ -276,10 +276,61 @@ function createAPlusPlannerSchema(specs: AmazonAPlusModuleSpec[], marketplaceId?
   } as const
 }
 
+function extractFirstBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return null
+}
+
 function parsePlannerPayload(text: string): PlannerApiPayload {
   const trimmed = text.trim()
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1]
-  return JSON.parse(fenced ?? trimmed) as PlannerApiPayload
+  let directError: unknown
+  try {
+    return JSON.parse(trimmed) as PlannerApiPayload
+  } catch (err) {
+    directError = err
+  }
+
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i)?.[1]
+  if (fenced) {
+    try {
+      return JSON.parse(fenced.trim()) as PlannerApiPayload
+    } catch {
+      // Fallback to scanning balanced object below
+    }
+  }
+
+  const balanced = extractFirstBalancedJsonObject(trimmed)
+  if (balanced) {
+    try {
+      return JSON.parse(balanced) as PlannerApiPayload
+    } catch {
+      // Fall through to surface original parse failure
+    }
+  }
+
+  throw new Error(
+    `AI 策划返回的 JSON 格式无法解析：${directError instanceof Error ? directError.message : String(directError)}`,
+  )
 }
 
 function normalizePlan(
@@ -357,12 +408,32 @@ function normalizeListingPlannerApiPayload(
   const parsed = normalizeParsedListing(payload)
   const seriesStyleGuide = normalizeSeriesStyleGuide(payload)
   const styleCandidates = normalizeStyleCandidates(payload)
-  const plans = Array.isArray(payload.imagePlans)
-    ? payload.imagePlans
-        .map((plan, index) => normalizePlan(plan, index, slots))
-        .filter((plan) => plan.prompt.trim() && plan.planMarkdown.trim())
-        .slice(0, slots.length)
-    : []
+  if (!styleCandidates.length) throw new Error('AI 策划结果缺少风格候选方案')
+
+  const rawPlans = Array.isArray(payload.imagePlans) ? payload.imagePlans : []
+  const usedIndexes = new Set<number>()
+  const isValidCandidate = (candidate: Partial<AmazonImagePlan> | undefined) =>
+    Boolean(candidate?.prompt?.trim() && candidate?.planMarkdown?.trim())
+
+  const plans: AmazonImagePlan[] = []
+  for (let index = 0; index < slots.length; index++) {
+    const expectedSlot = slots[index]!
+    const normalizedExpected = expectedSlot.trim().toUpperCase()
+    let matchedIndex = rawPlans.findIndex(
+      (plan, candidateIndex) =>
+        !usedIndexes.has(candidateIndex) &&
+        plan?.slot?.trim().toUpperCase() === normalizedExpected &&
+        isValidCandidate(plan),
+    )
+    if (matchedIndex < 0) {
+      matchedIndex = rawPlans.findIndex(
+        (plan, candidateIndex) => !usedIndexes.has(candidateIndex) && isValidCandidate(plan),
+      )
+    }
+    if (matchedIndex < 0) break
+    usedIndexes.add(matchedIndex)
+    plans.push(normalizePlan({ ...rawPlans[matchedIndex], slot: expectedSlot }, index, slots))
+  }
 
   if (plans.length !== slots.length) throw new Error(`AI 策划结果不是 ${slots.length} 张图`)
 
@@ -387,7 +458,7 @@ function normalizeAPlusPlan(
   if (!spec) throw new Error('A+ 模块规格不存在')
 
   return {
-    slot: plan?.slot || spec.slot,
+    slot: spec.slot,
     label: spec.label,
     moduleType: spec.moduleType,
     uploadSize: getAPlusModuleUploadSize(spec),
@@ -410,12 +481,24 @@ function normalizeAPlusPlannerApiPayload(
   const parsed = normalizeParsedListing(payload)
   const seriesStyleGuide = normalizeSeriesStyleGuide(payload)
   const styleCandidates = normalizeStyleCandidates(payload)
-  const rawPlans = Array.isArray(payload.aPlusPlans) ? payload.aPlusPlans : []
-  if (rawPlans.length !== specs.length) throw new Error(`AI A+ 策划结果不是 ${specs.length} 个模块`)
+  if (!styleCandidates.length) throw new Error('AI A+ 策划结果缺少风格候选方案')
 
+  const rawPlans = Array.isArray(payload.aPlusPlans) ? payload.aPlusPlans : []
+  if (rawPlans.length < specs.length) throw new Error(`AI A+ 策划结果不是 ${specs.length} 个模块`)
+
+  const usedIndexes = new Set<number>()
   const aPlusPlans = specs.map((spec, index) => {
-    const bySlot = rawPlans.find((plan) => plan?.slot === spec.slot)
-    return normalizeAPlusPlan(bySlot ?? rawPlans[index], index, tier, specs)
+    const normalizedSlot = spec.slot.trim().toUpperCase()
+    let matchedIndex = rawPlans.findIndex(
+      (plan, candidateIndex) => !usedIndexes.has(candidateIndex) && plan?.slot?.trim().toUpperCase() === normalizedSlot,
+    )
+    if (matchedIndex < 0) {
+      matchedIndex = !usedIndexes.has(index)
+        ? index
+        : rawPlans.findIndex((_, candidateIndex) => !usedIndexes.has(candidateIndex))
+    }
+    if (matchedIndex >= 0) usedIndexes.add(matchedIndex)
+    return normalizeAPlusPlan(matchedIndex >= 0 ? rawPlans[matchedIndex] : undefined, index, tier, specs)
   })
 
   const emptyPrompt = aPlusPlans.find((plan) => !plan.prompt.trim())

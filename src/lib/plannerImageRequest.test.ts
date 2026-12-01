@@ -71,17 +71,31 @@ describe('final planner requests', () => {
     expect(request.prompt).not.toContain('The last input image')
   })
 
-  it('preserves TikTok first-image rules and attaches the selected style board', () => {
-    const request = buildPlannerImageRequest({
+  it('preserves TikTok first-image rules without attaching the selected style board, while TTM02 attaches it', () => {
+    const first = buildPlannerImageRequest({
       ...base,
       platform: 'tiktok',
       plan: { ...base.plan, slot: 'TTM01' },
       override: 'Show the front.\n\nNegative prompt:\nNo logos.',
     })
-    expect(request.prompt).toMatch(/^Mandatory TikTok Shop US main image generation rules \(override conflicting/)
-    expect(request.prompt).toContain('one small real brand-name mark or real brand logo')
-    expect(request.ids).toEqual(['product', 'style'])
-    expect(request.styleIndex).toBe(1)
+    expect(first.prompt).toMatch(/^Mandatory TikTok Shop US main image generation rules \(override conflicting/)
+    expect(first.prompt).toContain('one small real brand-name mark or real brand logo')
+    expect(first.prompt).not.toContain('Series style guide:')
+    expect(first.prompt).not.toContain('Style reference rule:')
+    expect(first.needsStyle).toBe(false)
+    expect(first.styleImageId).toBeNull()
+    expect(first.ids).toEqual(['product'])
+    expect(first.styleIndex).toBe(-1)
+
+    const second = buildPlannerImageRequest({
+      ...base,
+      platform: 'tiktok',
+      plan: { ...base.plan, slot: 'TTM02' },
+    })
+    expect(second.needsStyle).toBe(true)
+    expect(second.styleImageId).toBe('style')
+    expect(second.ids).toEqual(['product', 'style'])
+    expect(second.styleIndex).toBe(1)
   })
 
   it('blocks changed facts, missing references, additions and changes to image order', () => {

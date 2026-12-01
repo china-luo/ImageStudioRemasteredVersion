@@ -497,4 +497,72 @@ describe('createTaskExecutionService', () => {
     })
     expect(harness.scheduleFalRecovery).toHaveBeenCalledWith('task-1')
   })
+
+  it('passes abort signal and higher-detail payload options and retains shared input image cache', async () => {
+    const forgetCachedImage = vi.fn()
+    const preparePayload = vi.fn(async (dataUrls: string[], maskDataUrl?: string) => ({
+      dataUrls,
+      maskDataUrl,
+      originalBytes: 10,
+      payloadBytes: 10,
+      compressedCount: 0,
+      pass: 'none' as const,
+      notice: '',
+    }))
+    const task1 = createTask({ id: 'task-1', inputImageIds: ['shared-ref', 'only-task-1'] })
+    const task2 = createTask({ id: 'task-2', status: 'running', inputImageIds: ['shared-ref'] })
+    let tasks = [task1, task2]
+    const showToast = vi.fn()
+    const setDetailTaskId = vi.fn()
+    const service = createTaskExecutionService({
+      getState: () => ({
+        settings: DEFAULT_SETTINGS,
+        tasks,
+        inputImages: [],
+        maskDraft: null,
+        showToast,
+        clearMaskDraft: vi.fn(),
+        setDetailTaskId,
+      }),
+      updateTask: (taskId, patch) => {
+        tasks = tasks.map((item) => (item.id === taskId ? { ...item, ...patch } : item))
+      },
+      ensureImageCached: vi.fn(async (id) => `data:image/png;base64,${id}`),
+      storeGeneratedImage: vi.fn(async () => 'output-1'),
+      cacheImage: vi.fn(),
+      forgetCachedImage,
+      scheduleWatchdog: vi.fn(),
+      clearWatchdog: vi.fn(),
+      scheduleFalRecovery: vi.fn(),
+      scheduleCustomRecovery: vi.fn(),
+      resolveImageSizeParamsList: vi.fn(async () => []),
+      readImageSizeParamsList: vi.fn(async () => []),
+      isRecoverableConnectionError: () => false,
+      getNetworkErrorHint: () => null,
+      getRawErrorPayload: () => ({}),
+      showCodexCliPrompt: vi.fn(),
+      preparePayload,
+      callImageApi: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+      now: () => 200,
+    })
+
+    await service.execute('task-1')
+
+    expect(preparePayload).toHaveBeenCalledWith(
+      ['data:image/png;base64,task-1', 'data:image/png;base64,task-1'].map(() => expect.any(String)),
+      undefined,
+      {
+        signal: expect.any(AbortSignal),
+        primaryMaxEdge: 1536,
+        primaryQuality: 0.9,
+        maxOriginalEdge: 2048,
+      },
+    )
+    expect(forgetCachedImage).not.toHaveBeenCalledWith('shared-ref')
+    expect(forgetCachedImage).toHaveBeenCalledExactlyOnceWith('only-task-1')
+    expect(setDetailTaskId).not.toHaveBeenCalled()
+    expect(showToast).toHaveBeenCalledWith('部分生成任务失败，可在结果列表中查看详情', 'error')
+  })
 })

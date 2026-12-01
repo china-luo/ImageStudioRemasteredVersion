@@ -4,7 +4,7 @@ import {
   buildAmazonAPlusPlanPrompt,
   buildAmazonPlanPrompt,
   buildTiktokPlanPrompt,
-  isAmazonListingMainSlot,
+  isCommerceMainSlot,
   type AmazonPlannerMode,
   type AmazonStyleDensityMode,
   type CommercePlannerPlatform,
@@ -42,7 +42,8 @@ export function getPlannerReferenceOrder(ids: string[], styleImageId?: string | 
 }
 
 export function plannerUsesStyleReference(platform: CommercePlannerPlatform, mode: AmazonPlannerMode, slot?: string) {
-  return platform === 'tiktok' || mode === 'aplus' || !isAmazonListingMainSlot(slot)
+  if (mode === 'aplus') return true
+  return !isCommerceMainSlot(platform, slot)
 }
 
 // Old workspaces saved the complete generated prompt. Keep the authored sections,

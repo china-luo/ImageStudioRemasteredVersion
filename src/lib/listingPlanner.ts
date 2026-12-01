@@ -385,8 +385,10 @@ export function buildTiktokPlanPrompt(
   },
 ): string {
   const isMainImageSlot = plan.slot?.trim().toUpperCase().startsWith('TTM')
+  const isFirstMain = isCommerceMainSlot('tiktok', plan.slot)
   return formatPromptBlock({
     ...plan,
+    ...(isFirstMain ? { seriesStyleGuide: null, styleReferenceAttached: false } : {}),
     mandatoryRules: isMainImageSlot ? getTiktokMainImageGenerationRules(plan.slot) : undefined,
     styleDensityGuides: isMainImageSlot ? TIKTOK_MAIN_STYLE_DENSITY_GUIDES : TIKTOK_DETAIL_STYLE_DENSITY_GUIDES,
   })

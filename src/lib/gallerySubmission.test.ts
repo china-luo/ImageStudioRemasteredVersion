@@ -98,4 +98,30 @@ describe('gallery submission preflight', () => {
       expect.objectContaining({ title: '找不到 API 配置', confirmText: '使用当前配置提交' }),
     )
   })
+
+  it('strips styleReferenceImageId for pure-white TikTok TTM01 main images', async () => {
+    const { deps, state, submitPrepared } = createDeps()
+    state.inputImages = [{ id: 'product', dataUrl: 'image' }]
+    state.pendingTaskCategory = {
+      mode: 'prompt-match',
+      prompt: '',
+      apiPrompt: 'TTM01 pure white image',
+      category: {
+        workflow: 'tiktok-main',
+        projectId: 'proj-1',
+        projectSlotId: 'proj-1:tiktok-main:TTM01',
+        amazonSlot: 'TTM01',
+        styleReferenceImageId: 'style-board',
+      },
+    }
+
+    await expect(submitGalleryTask(deps)).resolves.toBe(true)
+    expect(deps.ensureImageCached).not.toHaveBeenCalled()
+    expect(submitPrepared).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inputImages: [{ id: 'product', dataUrl: 'image' }],
+        category: expect.not.objectContaining({ styleReferenceImageId: expect.anything() }),
+      }),
+    )
+  })
 })

@@ -61,6 +61,30 @@ export async function requestPlannerStyleImage(options: {
   return { imageId, dataUrl }
 }
 
+const STYLE_BOARD_MAX_CONCURRENCY = 2
+
+async function mapWithConcurrencySettled<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<Array<PromiseSettledResult<R>>> {
+  const results = new Array<PromiseSettledResult<R>>(items.length)
+  let nextIndex = 0
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex++
+      try {
+        results[currentIndex] = { status: 'fulfilled', value: await worker(items[currentIndex]!, currentIndex) }
+      } catch (reason) {
+        results[currentIndex] = { status: 'rejected', reason }
+      }
+    }
+  }
+  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
+  return results
+}
+
 export async function generatePlannerStyleImages(options: {
   settings: AppSettings
   candidates: AmazonStyleCandidate[]
@@ -72,8 +96,10 @@ export async function generatePlannerStyleImages(options: {
   const referencePayload = await prepareReferenceImagePayload(options.referenceImageDataUrls, {
     signal: options.signal,
   })
-  const settled = await Promise.allSettled(
-    options.candidates.map(async (candidate, candidateIndex) => ({
+  const settled = await mapWithConcurrencySettled(
+    options.candidates,
+    STYLE_BOARD_MAX_CONCURRENCY,
+    async (candidate, candidateIndex) => ({
       candidateIndex,
       ...(await requestPlannerStyleImage({
         settings: options.settings,
@@ -86,7 +112,7 @@ export async function generatePlannerStyleImages(options: {
         inputImageDataUrls: referencePayload.dataUrls,
         signal: options.signal,
       })),
-    })),
+    }),
   )
   const styleImages: StyleImageState[] = settled.map((result, candidateIndex) =>
     result.status === 'fulfilled'

@@ -32,6 +32,12 @@ export type PlannerReferenceImageMaskCompressor = (
 export interface PreparePlannerReferenceImagePayloadOptions {
   signal?: AbortSignal
   maxPayloadBytes?: number
+  maxOriginalEdge?: number
+  primaryMaxEdge?: number
+  primaryQuality?: number
+  fallbackMaxEdge?: number
+  fallbackQuality?: number
+  skipCompressionWhenWithinLimit?: boolean
   compressor?: PlannerReferenceImageCompressor
   maskCompressor?: PlannerReferenceImageMaskCompressor
 }
@@ -40,7 +46,9 @@ const PRIMARY_MAX_EDGE = 1024
 const PRIMARY_QUALITY = 0.82
 const FALLBACK_MAX_EDGE = 768
 const FALLBACK_QUALITY = 0.72
+const MAX_ORIGINAL_EDGE = 2048
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+const STANDARD_RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
 
 function canUseCanvasCompression() {
   return typeof document !== 'undefined' && typeof Image !== 'undefined' && typeof FileReader !== 'undefined'
@@ -121,6 +129,41 @@ async function encodeCanvas(
   return blob.type === type ? blob : null
 }
 
+async function encodeImageToBestDataUrl(
+  image: HTMLImageElement,
+  targetWidth: number,
+  targetHeight: number,
+  quality: number,
+): Promise<string> {
+  const canvas = document.createElement('canvas')
+  canvas.width = targetWidth
+  canvas.height = targetHeight
+
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(image, 0, 0, targetWidth, targetHeight)
+
+  const webpBlob = await encodeCanvas(canvas, 'image/webp', quality)
+  if (webpBlob) return blobToDataUrl(webpBlob)
+
+  const jpegCanvas = document.createElement('canvas')
+  jpegCanvas.width = targetWidth
+  jpegCanvas.height = targetHeight
+  const jpegCtx = jpegCanvas.getContext('2d')
+  if (!jpegCtx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
+  jpegCtx.imageSmoothingEnabled = true
+  jpegCtx.imageSmoothingQuality = 'high'
+  jpegCtx.fillStyle = '#fff'
+  jpegCtx.fillRect(0, 0, targetWidth, targetHeight)
+  jpegCtx.drawImage(image, 0, 0, targetWidth, targetHeight)
+
+  const jpegBlob = await encodeCanvas(jpegCanvas, 'image/jpeg', quality)
+  if (!jpegBlob) throw new Error('参考图压缩失败，请删除该图片后重试')
+  return blobToDataUrl(jpegBlob)
+}
+
 async function compressReferenceImageDataUrl(
   dataUrl: string,
   request: PlannerReferenceImageCompressionRequest,
@@ -138,29 +181,7 @@ async function compressReferenceImageDataUrl(
   const scale = Math.min(1, request.maxEdge / Math.max(width, height))
   const targetWidth = Math.max(1, Math.round(width * scale))
   const targetHeight = Math.max(1, Math.round(height * scale))
-  const canvas = document.createElement('canvas')
-  canvas.width = targetWidth
-  canvas.height = targetHeight
-
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
-  ctx.drawImage(image, 0, 0, targetWidth, targetHeight)
-
-  const webpBlob = await encodeCanvas(canvas, 'image/webp', request.quality)
-  if (webpBlob) return blobToDataUrl(webpBlob)
-
-  const jpegCanvas = document.createElement('canvas')
-  jpegCanvas.width = targetWidth
-  jpegCanvas.height = targetHeight
-  const jpegCtx = jpegCanvas.getContext('2d')
-  if (!jpegCtx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
-  jpegCtx.fillStyle = '#fff'
-  jpegCtx.fillRect(0, 0, targetWidth, targetHeight)
-  jpegCtx.drawImage(image, 0, 0, targetWidth, targetHeight)
-
-  const jpegBlob = await encodeCanvas(jpegCanvas, 'image/jpeg', request.quality)
-  if (!jpegBlob) throw new Error('参考图压缩失败，请删除该图片后重试')
-  return blobToDataUrl(jpegBlob)
+  return encodeImageToBestDataUrl(image, targetWidth, targetHeight, request.quality)
 }
 
 async function encodePngCanvas(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -191,36 +212,15 @@ async function compressReferenceImageAndMaskDataUrl(
   const targetWidth = Math.max(1, Math.round(width * scale))
   const targetHeight = Math.max(1, Math.round(height * scale))
 
-  const imageCanvas = document.createElement('canvas')
-  imageCanvas.width = targetWidth
-  imageCanvas.height = targetHeight
-  const imageCtx = imageCanvas.getContext('2d')
-  if (!imageCtx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
-  imageCtx.drawImage(image, 0, 0, targetWidth, targetHeight)
-
-  const webpBlob = await encodeCanvas(imageCanvas, 'image/webp', request.quality)
-  let preparedImageDataUrl: string
-  if (webpBlob) {
-    preparedImageDataUrl = await blobToDataUrl(webpBlob)
-  } else {
-    const jpegCanvas = document.createElement('canvas')
-    jpegCanvas.width = targetWidth
-    jpegCanvas.height = targetHeight
-    const jpegCtx = jpegCanvas.getContext('2d')
-    if (!jpegCtx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
-    jpegCtx.fillStyle = '#fff'
-    jpegCtx.fillRect(0, 0, targetWidth, targetHeight)
-    jpegCtx.drawImage(image, 0, 0, targetWidth, targetHeight)
-    const jpegBlob = await encodeCanvas(jpegCanvas, 'image/jpeg', request.quality)
-    if (!jpegBlob) throw new Error('参考图压缩失败，请删除该图片后重试')
-    preparedImageDataUrl = await blobToDataUrl(jpegBlob)
-  }
+  const preparedImageDataUrl = await encodeImageToBestDataUrl(image, targetWidth, targetHeight, request.quality)
 
   const maskCanvas = document.createElement('canvas')
   maskCanvas.width = targetWidth
   maskCanvas.height = targetHeight
   const maskCtx = maskCanvas.getContext('2d')
   if (!maskCtx) throw new Error('当前浏览器不支持 Canvas 图片压缩')
+  maskCtx.imageSmoothingEnabled = true
+  maskCtx.imageSmoothingQuality = 'high'
   maskCtx.drawImage(mask, 0, 0, targetWidth, targetHeight)
   const preparedMaskDataUrl = await blobToDataUrl(await encodePngCanvas(maskCanvas))
 
@@ -275,6 +275,44 @@ function sumPayloadBytes(dataUrls: string[], maskDataUrl?: string) {
   return sumDataUrlBytes(dataUrls) + (maskDataUrl ? getDataUrlEncodedByteSize(maskDataUrl) : 0)
 }
 
+async function canSkipCompression(
+  dataUrls: string[],
+  maskDataUrl: string | undefined,
+  originalBytes: number,
+  maxPayloadBytes: number,
+  maxOriginalEdge: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (originalBytes > maxPayloadBytes) return false
+  if (!dataUrls.every((url) => STANDARD_RASTER_DATA_URL_RE.test(url))) return false
+  if (maskDataUrl && !STANDARD_RASTER_DATA_URL_RE.test(maskDataUrl)) return false
+  if (!canUseCanvasCompression()) return true
+
+  let primaryDimensions: { width: number; height: number } | null = null
+  for (let i = 0; i < dataUrls.length; i++) {
+    const image = await loadImage(dataUrls[i]!, signal)
+    throwIfAborted(signal)
+    const width = image.naturalWidth
+    const height = image.naturalHeight
+    if (width <= 0 || height <= 0) throw new Error('参考图尺寸无效，请删除损坏图片后重试')
+    if (i === 0) primaryDimensions = { width, height }
+    if (Math.max(width, height) > maxOriginalEdge) return false
+  }
+
+  if (maskDataUrl) {
+    const mask = await loadImage(maskDataUrl, signal)
+    throwIfAborted(signal)
+    if (
+      primaryDimensions &&
+      (mask.naturalWidth !== primaryDimensions.width || mask.naturalHeight !== primaryDimensions.height)
+    ) {
+      throw new Error('遮罩尺寸与遮罩主图不一致，请重新绘制遮罩')
+    }
+  }
+
+  return true
+}
+
 export async function prepareReferenceImagePayload(
   dataUrls: string[],
   options: PreparePlannerReferenceImagePayloadOptions = {},
@@ -294,14 +332,33 @@ export async function prepareReferenceImagePayload(
   }
 
   const maxPayloadBytes = options.maxPayloadBytes ?? MAX_PAYLOAD_BYTES
+  const maxOriginalEdge = options.maxOriginalEdge ?? MAX_ORIGINAL_EDGE
+  const primaryRequest: PlannerReferenceImageCompressionRequest = {
+    maxEdge: options.primaryMaxEdge ?? PRIMARY_MAX_EDGE,
+    quality: options.primaryQuality ?? PRIMARY_QUALITY,
+  }
+  const fallbackRequest: PlannerReferenceImageCompressionRequest = {
+    maxEdge: options.fallbackMaxEdge ?? FALLBACK_MAX_EDGE,
+    quality: options.fallbackQuality ?? FALLBACK_QUALITY,
+  }
+
+  if (
+    options.skipCompressionWhenWithinLimit !== false &&
+    (await canSkipCompression(dataUrls, undefined, originalBytes, maxPayloadBytes, maxOriginalEdge, options.signal))
+  ) {
+    return {
+      dataUrls,
+      originalBytes,
+      payloadBytes: originalBytes,
+      compressedCount: 0,
+      pass: 'none',
+      notice: '',
+    }
+  }
+
   const compressor = options.compressor ?? compressReferenceImageDataUrl
 
-  const primaryDataUrls = await compressAll(
-    dataUrls,
-    { maxEdge: PRIMARY_MAX_EDGE, quality: PRIMARY_QUALITY },
-    compressor,
-    options.signal,
-  )
+  const primaryDataUrls = await compressAll(dataUrls, primaryRequest, compressor, options.signal)
   const primaryBytes = sumDataUrlBytes(primaryDataUrls)
   if (primaryBytes <= maxPayloadBytes) {
     return {
@@ -314,12 +371,7 @@ export async function prepareReferenceImagePayload(
     }
   }
 
-  const fallbackDataUrls = await compressAll(
-    dataUrls,
-    { maxEdge: FALLBACK_MAX_EDGE, quality: FALLBACK_QUALITY },
-    compressor,
-    options.signal,
-  )
+  const fallbackDataUrls = await compressAll(dataUrls, fallbackRequest, compressor, options.signal)
   const fallbackBytes = sumDataUrlBytes(fallbackDataUrls)
   if (fallbackBytes <= maxPayloadBytes) {
     return {
@@ -357,13 +409,38 @@ export async function prepareReferenceImageAndMaskPayload(
   }
 
   const maxPayloadBytes = options.maxPayloadBytes ?? MAX_PAYLOAD_BYTES
+  const maxOriginalEdge = options.maxOriginalEdge ?? MAX_ORIGINAL_EDGE
+  const primaryRequest: PlannerReferenceImageCompressionRequest = {
+    maxEdge: options.primaryMaxEdge ?? PRIMARY_MAX_EDGE,
+    quality: options.primaryQuality ?? PRIMARY_QUALITY,
+  }
+  const fallbackRequest: PlannerReferenceImageCompressionRequest = {
+    maxEdge: options.fallbackMaxEdge ?? FALLBACK_MAX_EDGE,
+    quality: options.fallbackQuality ?? FALLBACK_QUALITY,
+  }
+
+  if (
+    options.skipCompressionWhenWithinLimit !== false &&
+    (await canSkipCompression(dataUrls, maskDataUrl, originalBytes, maxPayloadBytes, maxOriginalEdge, options.signal))
+  ) {
+    return {
+      dataUrls,
+      maskDataUrl,
+      originalBytes,
+      payloadBytes: originalBytes,
+      compressedCount: 0,
+      pass: 'none',
+      notice: '',
+    }
+  }
+
   const compressor = options.compressor ?? compressReferenceImageDataUrl
   const maskCompressor = options.maskCompressor ?? compressReferenceImageAndMaskDataUrl
 
   const primary = await compressAllWithOptionalMask(
     dataUrls,
     maskDataUrl,
-    { maxEdge: PRIMARY_MAX_EDGE, quality: PRIMARY_QUALITY },
+    primaryRequest,
     compressor,
     maskCompressor,
     options.signal,
@@ -384,7 +461,7 @@ export async function prepareReferenceImageAndMaskPayload(
   const fallback = await compressAllWithOptionalMask(
     dataUrls,
     maskDataUrl,
-    { maxEdge: FALLBACK_MAX_EDGE, quality: FALLBACK_QUALITY },
+    fallbackRequest,
     compressor,
     maskCompressor,
     options.signal,

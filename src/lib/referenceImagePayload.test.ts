@@ -29,6 +29,26 @@ describe('prepareReferenceImagePayload', () => {
     })
   })
 
+  it('skips re-encoding when payload size is already within limit', async () => {
+    const compressor = vi.fn()
+    const input = [dataUrlOfLength(200), dataUrlOfLength(300, 'data:image/jpeg;base64,')]
+
+    const result = await prepareReferenceImagePayload(input, {
+      maxPayloadBytes: 1000,
+      compressor,
+    })
+
+    expect(compressor).not.toHaveBeenCalled()
+    expect(result).toEqual({
+      dataUrls: input,
+      originalBytes: 500,
+      payloadBytes: 500,
+      compressedCount: 0,
+      pass: 'none',
+      notice: '',
+    })
+  })
+
   it('compresses multiple reference images on the primary pass', async () => {
     const compressor = vi.fn(async (_dataUrl: string, request: PlannerReferenceImageCompressionRequest) =>
       dataUrlOfLength(request.maxEdge === 1024 ? 80 : 40, 'data:image/webp;base64,'),
@@ -128,5 +148,30 @@ describe('prepareReferenceImageAndMaskPayload', () => {
     expect(result.maskDataUrl).toBe(dataUrlOfLength(80))
     expect(result.compressedCount).toBe(0)
     expect(result.notice).toBe('')
+  })
+
+  it('skips re-encoding image and mask when within limit', async () => {
+    const compressor = vi.fn()
+    const maskCompressor = vi.fn()
+    const images = [dataUrlOfLength(120)]
+    const mask = dataUrlOfLength(80)
+
+    const result = await prepareReferenceImageAndMaskPayload(images, mask, {
+      maxPayloadBytes: 500,
+      compressor,
+      maskCompressor,
+    })
+
+    expect(compressor).not.toHaveBeenCalled()
+    expect(maskCompressor).not.toHaveBeenCalled()
+    expect(result).toEqual({
+      dataUrls: images,
+      maskDataUrl: mask,
+      originalBytes: 200,
+      payloadBytes: 200,
+      compressedCount: 0,
+      pass: 'none',
+      notice: '',
+    })
   })
 })

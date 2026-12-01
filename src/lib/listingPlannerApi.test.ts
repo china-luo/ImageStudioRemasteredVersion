@@ -121,4 +121,73 @@ describe('Amazon planner API lifecycle', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     await rejection
   })
+
+  it('extracts JSON wrapped with prose preamble/suffix or code fences', async () => {
+    const wrapped = `好的，下面为您生成完整策划 JSON：\n\`\`\`json\n${JSON.stringify(createPlannerPayload())}\n\`\`\`\n如有需要请调整。`
+    const balancedOnly = `Result payload:\n${JSON.stringify(createPlannerPayload())}\nThank you!`
+
+    for (const content of [wrapped, balancedOnly]) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        ),
+      )
+      const profile = createDefaultOpenAIProfile({ apiMode: 'chat', apiKey: 'test', timeout: 5 })
+      const result = await callAmazonPlannerApi({
+        listingText: 'Travel mug listing',
+        baseDraft: DEFAULT_AMAZON_PROMPT_DRAFT,
+        profile,
+      })
+      expect(result.plans).toHaveLength(7)
+    }
+  })
+
+  it('deduplicates and aligns imagePlans slots against expected listing slots', async () => {
+    const payload = createPlannerPayload()
+    payload.imagePlans[6] = { ...payload.imagePlans[6]!, slot: 'PT02' } // duplicate PT02 missing PT06
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(payload) } }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    )
+    const profile = createDefaultOpenAIProfile({ apiMode: 'chat', apiKey: 'test', timeout: 5 })
+    const result = await callAmazonPlannerApi({
+      listingText: 'Travel mug listing',
+      baseDraft: DEFAULT_AMAZON_PROMPT_DRAFT,
+      profile,
+    })
+    expect(result.plans.map((p) => p.slot)).toEqual(['MAIN', 'PT01', 'PT02', 'PT03', 'PT04', 'PT05', 'PT06'])
+  })
+
+  it('rejects planner responses with no usable styleCandidates', async () => {
+    const payload = { ...createPlannerPayload(), styleCandidates: [] }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(payload) } }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    )
+    const profile = createDefaultOpenAIProfile({ apiMode: 'chat', apiKey: 'test', timeout: 5 })
+    await expect(
+      callAmazonPlannerApi({
+        listingText: 'Travel mug listing',
+        baseDraft: DEFAULT_AMAZON_PROMPT_DRAFT,
+        profile,
+      }),
+    ).rejects.toThrow('AI 策划结果缺少风格候选方案')
+  })
 })

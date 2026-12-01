@@ -1,3 +1,5 @@
+import { getAmazonMarketplace, type AmazonMarketplaceId } from './amazonMarketplaces'
+
 const LISTING_REFERENCE_NOTES = [
   'Source summary: current project knowledge files for Amazon product images and A+ image sizing. Treat this as reference material for judgment, not a fixed creative template.',
   'Every product needs a compliant MAIN image; a strong gallery usually adds about 6 secondary images and may also include video outside this image workflow.',
@@ -50,4 +52,3 @@ export function formatAmazonAPlusReferenceMaterial(marketplaceId?: AmazonMarketp
     ...getMarketplaceReferenceNotes(marketplaceId),
   ])
 }
-import { getAmazonMarketplace, type AmazonMarketplaceId } from './amazonMarketplaces'

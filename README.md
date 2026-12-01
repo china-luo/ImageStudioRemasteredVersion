@@ -37,6 +37,12 @@
 
 ![跨境Image工作台：图片制作界面](./docs/images/workbench-overview.png)
 
+## v2.0.6 更新亮点
+
+- **商品图策划与校验更稳**：TikTok `TTM01` 纯白底主图与 Amazon `MAIN` 对齐（不绑定风格板），修复 3:4 竖图规格检查误报；AI 策划增强 JSON 提取、槽位去重与风格候选校验。
+- **参考图原画直传与并发体验**：参考图在大小与分辨率安全范围内跳过二次有损压缩，保留产品丝印与细节；修复并发任务误清共享缓存及错误弹窗抢焦点，风格板并发收敛至 2。
+- **定稿流式导出优化**：项目定稿 ZIP 改用 `fflate` 流式打包写入并延长下载 URL 回收时机，减少大体积高清出图导出内存峰值。
+
 ## v2.0.5 更新亮点
 
 - **安全与代理加固**：完整拦截 IPv4-mapped / NAT64 / 6to4 等私网地址，修复 `fc`/`fd` 公共域名误拦；URL 参数导入增加确认弹窗；Nginx `Referrer-Policy` 收紧为 `strict-origin-when-cross-origin`。
@@ -124,7 +130,7 @@
 
 从 [GitHub Releases](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/latest) 下载最新 x64 安装包。桌面版通过 Electron 主进程使用受控网络通道，更适合日常生产、跨域受限接口和本地文件交付。
 
-本次版本：[**v2.0.5**](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/tag/v2.0.5)
+本次版本：[**v2.0.6**](https://github.com/china-luo/ImageStudioRemasteredVersion/releases/tag/v2.0.6)
 
 ### 静态部署
 

@@ -617,9 +617,13 @@ export default function AmazonPlanner({
               : `先准备当前 ${actionSlot ?? '当前'} ${actionKindLabel}生图提示词`)
   const mainStyleGuidance =
     isMainListingPlan && !styleReferenceAppliesToPlan
-      ? hasStyleReference
-        ? 'MAIN 主图不附加风格板；附图和 A+ 会使用已选风格。'
-        : 'MAIN 主图不附加风格板；附图和 A+ 可先生成并选择风格板。'
+      ? plannerPlatform === 'tiktok'
+        ? hasStyleReference
+          ? 'TTM01 主图不附加风格板；其余主图会使用已选风格。'
+          : 'TTM01 主图不附加风格板；其余主图可先生成并选择风格板。'
+        : hasStyleReference
+          ? 'MAIN 主图不附加风格板；附图和 A+ 会使用已选风格。'
+          : 'MAIN 主图不附加风格板；附图和 A+ 可先生成并选择风格板。'
       : ''
   const actionProgressSteps = [
     {
@@ -652,7 +656,9 @@ export default function AmazonPlanner({
   const hasRunningStyleImages = styleImages.some((image) => image.status === 'running')
   const seriesStyleReferenceNeeded =
     plannerPlatform === 'tiktok'
-      ? hasPlanOptions
+      ? tiktokDesignType === 'detail'
+        ? hasPlanOptions
+        : imagePlans.some((plan) => !isCommerceMainSlot('tiktok', plan.slot))
       : plannerMode === 'aplus'
         ? hasPlanOptions
         : imagePlans.some((plan) => !isAmazonListingMainSlot(plan.slot))
@@ -1020,7 +1026,7 @@ export default function AmazonPlanner({
     }
   }
 
-  const getReadyStyleImageSettings = () => {
+  const resolveReadyStyleProfile = () => {
     const normalizedSettings = normalizeSettings(settings)
     const imageProfile = getImageGenerationProfile(settings)
     if (!imageProfile) {
@@ -1063,8 +1069,13 @@ export default function AmazonPlanner({
       return null
     }
 
-    return createSettingsForApiProfile(normalizedSettings, imageProfile)
+    return {
+      profile: imageProfile,
+      imageSettings: createSettingsForApiProfile(normalizedSettings, imageProfile),
+    }
   }
+
+  const getReadyStyleImageSettings = () => resolveReadyStyleProfile()?.imageSettings ?? null
 
   const runGenerateStyleImages = async () => {
     if (styleAbortControllerRef.current) {
@@ -1262,34 +1273,9 @@ export default function AmazonPlanner({
       return
     }
 
-    const imageProfile = getImageGenerationProfile(settings)
-    if (!imageProfile) {
-      setConfirmDialog({
-        title: '缺少生图配置',
-        message:
-          '没有找到支持 Images API 或 OpenRouter 图片模型的生图配置。\n\n请在设置 -> API 中新增或完善一个生图配置，保存后这里会自动使用，不需要手动切换当前配置。',
-        confirmText: '去配置',
-        cancelText: '取消',
-        action: () => {
-          setShowSettings(true, 'api')
-        },
-      })
-      return
-    }
-
-    const validation = validateApiProfile(imageProfile)
-    if (validation) {
-      setConfirmDialog({
-        title: '生图配置不完整',
-        message: `已找到生图配置「${imageProfile.name}」，但还缺少：${validation}。\n\n完善并保存后，风格板会自动使用该配置生成。`,
-        confirmText: '去完善配置',
-        cancelText: '取消',
-        action: () => {
-          setShowSettings(true, 'api')
-        },
-      })
-      return
-    }
+    const ready = resolveReadyStyleProfile()
+    if (!ready) return
+    const { profile: imageProfile } = ready
 
     setConfirmDialog({
       title: '确认生成风格板',
